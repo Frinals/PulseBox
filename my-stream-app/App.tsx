@@ -238,4 +238,4 @@ const s = StyleSheet.create({
   card: { padding: 20, borderBottomWidth: 1, borderColor: '#eee' },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 15, gap: 10 },
 });
- 
+  
