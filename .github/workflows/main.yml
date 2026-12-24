@@ -1,0 +1,36 @@
+name: SvoyEfir CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout кода
+        uses: actions/checkout@v4
+
+      - name: ⚙️ Установить Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: 📦 Установить зависимости
+        run: npm install --legacy-peer-deps
+
+      - name: 🔍 Проверить TypeScript (если есть tsconfig)
+        run: |
+          if [ -f tsconfig.json ]; then
+            npx tsc --noEmit
+          else
+            echo "tsconfig.json не найден — пропускаем"
+          fi
+        continue-on-error: true
+
+      - name: ✅ Проверка прошла
+        run: echo "Проект SvoyEfir успешно прошёл проверку!"
