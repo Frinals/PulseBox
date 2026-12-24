@@ -13,7 +13,8 @@
       "baseUrl": "/PulseBox"
     },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.pulsebox.app"
     },
     "android": {
       "package": "com.pulsebox.app"
