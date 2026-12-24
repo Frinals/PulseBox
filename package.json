@@ -1,7 +1,7 @@
 {
   "name": "pulsebox",
   "version": "1.0.0",
-  "main": "index.js",
+  "main": "expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
     "web": "expo start --web",
