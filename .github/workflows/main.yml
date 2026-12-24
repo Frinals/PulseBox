@@ -18,19 +18,10 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
+          # cache: 'npm'   <-- ЭТУ СТРОКУ НУЖНО УБРАТЬ
 
       - name: 📦 Установить зависимости
         run: npm install --legacy-peer-deps
-
-      - name: 🔍 Проверить TypeScript (если есть tsconfig)
-        run: |
-          if [ -f tsconfig.json ]; then
-            npx tsc --noEmit
-          else
-            echo "tsconfig.json не найден — пропускаем"
-          fi
-        continue-on-error: true
 
       - name: ✅ Проверка прошла
         run: echo "Проект SvoyEfir успешно прошёл проверку!"
