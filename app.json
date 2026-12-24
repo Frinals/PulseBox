@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "PulseBox",
+    "slug": "PulseBox",
+    "version": "1.0.0",
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    },
+    "experiments": {
+      "baseUrl": "/PulseBox"
+    },
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.pulsebox.app"
+    }
+  }
+}
