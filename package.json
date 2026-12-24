@@ -1,17 +1,22 @@
 {
-  "name": "my-stream-app",
+  "name": "pulsebox",
   "version": "1.0.0",
-  "main": "node_modules/expo/AppEntry.js",
+  "main": "index.js",
   "scripts": {
-    "start": "expo start"
+    "start": "expo start",
+    "web": "expo start --web"
   },
   "dependencies": {
     "expo": "~51.0.0",
     "expo-av": "~14.0.0",
     "expo-image-picker": "~15.0.0",
     "react": "18.2.0",
+    "react-dom": "18.2.0",
     "react-native": "0.74.0",
+    "react-native-web": "~0.19.10",
+    "@expo/metro-runtime": "~3.2.1",
     "@supabase/supabase-js": "^2.45.0",
     "@react-native-async-storage/async-storage": "^1.23.1"
-  }
-}  
+  },
+  "private": true
+}
