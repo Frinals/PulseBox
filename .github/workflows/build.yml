@@ -40,8 +40,7 @@ jobs:
           ./gradlew assembleRelease
 
       - name: 📝 Переименовать APK
-        run: |
-          cp android/app/build/outputs/apk/release/app-release.apk PulseBox.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk PulseBox.apk
 
       - name: 📤 Сохранить APK как артефакт
         uses: actions/upload-artifact@v4
@@ -49,7 +48,7 @@ jobs:
           name: PulseBox-APK
           path: PulseBox.apk
 
-      - name: 🚀 Создать Release и прикрепить APK
+      - name: 🚀 Создать Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
