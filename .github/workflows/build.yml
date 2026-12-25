@@ -30,19 +30,58 @@ jobs:
 
       - name: 🛡️ Автоподготовка файлов
         run: |
-          if [ ! -f App.tsx ] && [ ! -f App.js ] && [ ! -f App.jsx ]; then
-            APP_FILE=$(find . -maxdepth 4 -type f \( -name "App.tsx" -o -name "App.js" -o -name "App.jsx" \) ! -path "*/node_modules/*" | head -n 1)
-            if [ -n "$APP_FILE" ]; then
-              cp "$APP_FILE" ./App.tsx
-            fi
-          fi
-
           if [ ! -f index.js ]; then
             printf "import { registerRootComponent } from 'expo';\nimport App from './App';\nregisterRootComponent(App);\n" > index.js
           fi
 
           if [ ! -f metro.config.js ]; then
             printf "const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nconfig.resolver.unstable_enablePackageExports = false;\nconfig.resolver.resolverMainFields = ['react-native', 'browser', 'main'];\nmodule.exports = config;\n" > metro.config.js
+          fi
+
+          if [ ! -f SplashIntro.tsx ]; then
+            cat > SplashIntro.tsx << 'EOF'
+          import React from 'react';
+          import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+
+          export default function SplashIntro({ isReady, onComplete }: any) {
+            React.useEffect(() => {
+              if (isReady) onComplete();
+            }, [isReady]);
+            return (
+              <View style={s.box}>
+                <Text style={s.title}>🎬 PulseBox</Text>
+                <Text style={s.sub}>Загрузка...</Text>
+                <TouchableOpacity style={s.btn} onPress={onComplete}>
+                  <Text style={s.btnText}>Пропустить</Text>
+                </TouchableOpacity>
+              </View>
+            );
+          }
+
+          const s = StyleSheet.create({
+            box: { flex: 1, backgroundColor: '#090C14', alignItems: 'center', justifyContent: 'center' },
+            title: { color: '#FFB703', fontSize: 32, fontWeight: '900' },
+            sub: { color: '#94A3B8', marginTop: 8 },
+            btn: { marginTop: 20, backgroundColor: '#FFB703', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 },
+            btnText: { color: '#090C14', fontWeight: '800' },
+          });
+          EOF
+          fi
+
+          if [ ! -f OwnerPanel.tsx ]; then
+            cat > OwnerPanel.tsx << 'EOF'
+          import React from 'react';
+          import { View, Text } from 'react-native';
+
+          export const OWNER_EMAIL = 'kovalmaksim1706@yandex.ru';
+          export const isOwner = (u: any) => !!u && u.email === OWNER_EMAIL;
+
+          export function OwnerCreateChannel() { return null; }
+          export function OwnerUploadLive() { return null; }
+          export function OwnerAnalyticsAndSchedule() {
+            return <View><Text style={{ color: '#94A3B8' }}>Статистика владельца</Text></View>;
+          }
+          EOF
           fi
 
       - name: 📦 Установить зависимости
@@ -61,13 +100,13 @@ jobs:
             cat > "$COLORS_FILE" << 'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
-              <color name="splashscreen_background">#ffffff</color>
-              <color name="iconBackground">#ffffff</color>
+              <color name="splashscreen_background">#090C14</color>
+              <color name="iconBackground">#090C14</color>
           </resources>
           EOF
           else
             if ! grep -q "splashscreen_background" "$COLORS_FILE"; then
-              sed -i 's|</resources>|    <color name="splashscreen_background">#ffffff</color>\n</resources>|' "$COLORS_FILE"
+              sed -i 's|</resources>|    <color name="splashscreen_background">#090C14</color>\n</resources>|' "$COLORS_FILE"
             fi
           fi
 
