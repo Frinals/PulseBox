@@ -1,7 +1,7 @@
 // App.tsx
 // PulseBox — личное видео-приложение с трансляциями по расписанию
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -12,11 +12,8 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
-  Animated,
-  Easing,
   KeyboardAvoidingView,
   Platform,
-  useWindowDimensions,
 } from 'react-native';
 import { supabase } from './supabase';
 import SplashIntro from './SplashIntro';
@@ -41,11 +38,21 @@ export default function App() {
   useEffect(() => {
     let mounted = true;
 
-    supabase.auth.getUser().then(({ data }) => {
-      if (!mounted) return;
-      setUser(data.user ?? null);
-      setCheckingAuth(false);
-    });
+    // Безопасно проверяем сессию, даже если нет сети — заставка не зависнет
+    supabase.auth
+      .getUser()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setUser(data?.user ?? null);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setUser(null);
+      })
+      .finally(() => {
+        if (!mounted) return;
+        setCheckingAuth(false);
+      });
 
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
@@ -61,7 +68,11 @@ export default function App() {
   }, []);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    try {
+      await supabase.auth.signOut();
+    } catch {
+      // Игнорируем сетевые ошибки при выходе
+    }
     setUser(null);
     setChannelId(null);
     setScreen('channels');
@@ -69,7 +80,7 @@ export default function App() {
 
   return (
     <View style={styles.root}>
-      {/* Основное приложение (показывается после заставки) */}
+      {/* Основное приложение после заставки */}
       {splashDone && (
         <View style={styles.appLayer}>
           {!user ? (
@@ -102,7 +113,7 @@ export default function App() {
         </View>
       )}
 
-      {/* Красивая заставка запуска */}
+      {/* Красивая заставка входа */}
       {!splashDone && (
         <SplashIntro
           isReady={!checkingAuth}
@@ -114,7 +125,7 @@ export default function App() {
 }
 
 // ============================================================
-// ЭКРАН АВТОРИЗАЦИИ / РЕГИСТРАЦИИ
+// ЭКРАН ВХОДА И РЕГИСТРАЦИИ
 // ============================================================
 function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -134,7 +145,9 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
   }
 
   async function handleSubmit() {
+    if (busy) return;
     setNotice(null);
+
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -169,7 +182,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             onAuth(data.user);
           } else {
             showNotice(
-              'Аккаунт создан. Если в Supabase включено подтверждение почты — перейди по ссылке из письма и войди.',
+              'Аккаунт создан. Если в Supabase включено подтверждение почты — перейди по ссылке из письма, затем войди.',
               'info'
             );
             setMode('login');
@@ -182,15 +195,15 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
         });
 
         if (error) {
-          const msg = error.message.toLowerCase();
+          const lower = String(error.message ?? '').toLowerCase();
 
-          if (msg.includes('email not confirmed')) {
+          if (lower.includes('email not confirmed')) {
             throw new Error(
               'Email не подтверждён. Отключи «Confirm email» в Supabase → Authentication → Providers → Email.'
             );
           }
 
-          if (msg.includes('invalid login credentials')) {
+          if (lower.includes('invalid login credentials')) {
             throw new Error('Неверный email или пароль.');
           }
 
@@ -203,7 +216,21 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
         }
       }
     } catch (e: any) {
-      showNotice(e?.message ?? 'Ошибка соединения с сервером', 'error');
+      const raw = String(e?.message ?? '').toLowerCase();
+
+      if (
+        raw.includes('failed to fetch') ||
+        raw.includes('network request failed') ||
+        raw.includes('fetch failed') ||
+        raw.includes('load failed')
+      ) {
+        showNotice(
+          'Нет связи с сервером Supabase. Проверь интернет/VPN и что проект Supabase активен (не на паузе).',
+          'error'
+        );
+      } else {
+        showNotice(e?.message ?? 'Ошибка соединения с сервером', 'error');
+      }
     } finally {
       setBusy(false);
     }
@@ -217,6 +244,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
       <ScrollView
         contentContainerStyle={styles.authScroll}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.webCenter}>
           <View style={styles.authCard}>
@@ -224,9 +252,11 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
               <View style={styles.authBadge}>
                 <Text style={styles.authBadgeText}>🎬 PULSEBOX</Text>
               </View>
+
               <Text style={styles.authTitle}>
                 {mode === 'login' ? 'С возвращением!' : 'Создай аккаунт'}
               </Text>
+
               <Text style={styles.authSubtitle}>
                 {mode === 'login'
                   ? 'Войди, чтобы смотреть эфиры и управлять каналами'
@@ -241,6 +271,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
                   setMode('login');
                   setNotice(null);
                 }}
+                activeOpacity={0.8}
               >
                 <Text
                   style={[
@@ -261,6 +292,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
                   setMode('register');
                   setNotice(null);
                 }}
+                activeOpacity={0.8}
               >
                 <Text
                   style={[
@@ -299,6 +331,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
               placeholder="name@example.com"
               placeholderTextColor="#64748B"
               autoCapitalize="none"
+              autoCorrect={false}
               keyboardType="email-address"
               value={email}
               onChangeText={setEmail}
@@ -320,6 +353,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
               style={[styles.goldBtn, busy && styles.goldBtnDisabled]}
               onPress={handleSubmit}
               disabled={busy}
+              activeOpacity={0.85}
             >
               {busy ? (
                 <View style={styles.btnLoadingRow}>
@@ -349,21 +383,37 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
 function ChannelsScreen({ user, onOpen, onSettings }: any) {
   const [channels, setChannels] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
   const owner = isOwner(user);
 
   async function loadChannels(silent = false) {
     if (!silent) setLoading(true);
-    const { data, error } = await supabase
-      .from('channels')
-      .select('*')
-      .order('created_at', { ascending: false });
+    setErrorText(null);
 
-    if (!error) {
+    try {
+      const { data, error } = await supabase
+        .from('channels')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
       setChannels(data ?? []);
+    } catch (e: any) {
+      const raw = String(e?.message ?? '').toLowerCase();
+      if (
+        raw.includes('failed to fetch') ||
+        raw.includes('network request failed') ||
+        raw.includes('fetch failed')
+      ) {
+        setErrorText(
+          'Нет связи с Supabase. Проверь интернет/VPN или активность проекта.'
+        );
+      } else {
+        setErrorText(e?.message ?? 'Не удалось загрузить каналы');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
-    setRefreshing(false);
   }
 
   useEffect(() => {
@@ -405,9 +455,15 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
           </TouchableOpacity>
         </View>
 
-        {/* Блок создания канала — виден ТОЛЬКО владельцу */}
+        {/* Блок создания канала — виден только владельцу */}
         {owner && (
           <OwnerCreateChannel user={user} onCreated={() => loadChannels(true)} />
+        )}
+
+        {errorText && (
+          <View style={styles.noticeBoxError}>
+            <Text style={styles.noticeTextError}>{errorText}</Text>
+          </View>
         )}
 
         {/* Заголовок списка */}
@@ -430,11 +486,14 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
             keyExtractor={(item) => item.id}
             renderItem={({ item }) => {
               const mine = owner && item.owner_id === user.id;
+              const views = item.views ?? 0;
+              const subscribers = item.subscribers ?? 0;
+
               return (
                 <TouchableOpacity
                   style={styles.channelCard}
                   onPress={() => onOpen(item.id)}
-                  activeOpacity={0.8}
+                  activeOpacity={0.82}
                 >
                   <View style={styles.channelAvatar}>
                     <Text style={styles.channelAvatarEmoji}>📺</Text>
@@ -442,11 +501,18 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
 
                   <View style={styles.channelInfo}>
                     <Text style={styles.channelName}>{item.name}</Text>
+
                     <Text style={styles.channelMeta}>
                       {mine
                         ? '👑 Твой канал • нажми, чтобы управлять эфиром'
                         : 'Канал сообщества • нажми, чтобы смотреть'}
                     </Text>
+
+                    {(views > 0 || subscribers > 0) && (
+                      <Text style={styles.channelStatsLine}>
+                        👁 {views} просмотров  •  👥 {subscribers} подписчиков
+                      </Text>
+                    )}
                   </View>
 
                   <Text style={styles.channelArrow}>›</Text>
@@ -472,41 +538,68 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
 }
 
 // ============================================================
-// ЭКРАН КАНАЛА (НЕ В ЭФИРЕ / ПРОСМОТР)
+// ЭКРАН КАНАЛА (НЕ В ЭФИРЕ / ПЛЕЕР)
 // ============================================================
 function ChannelScreen({ channelId, user, onBack }: any) {
   const [channel, setChannel] = useState<any>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [upcoming, setUpcoming] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const owner = isOwner(user);
 
   async function loadChannelInfo() {
-    const { data } = await supabase
-      .from('channels')
-      .select('*')
-      .eq('id', channelId)
-      .single();
-    setChannel(data);
+    try {
+      const { data } = await supabase
+        .from('channels')
+        .select('*')
+        .eq('id', channelId)
+        .single();
+      setChannel(data ?? null);
+    } catch {
+      // Не критично
+    }
+  }
+
+  async function loadUpcoming() {
+    try {
+      const now = new Date().toISOString();
+      const { data } = await supabase
+        .from('schedules')
+        .select('*')
+        .eq('channel_id', channelId)
+        .gte('end_time', now)
+        .order('start_time', { ascending: true })
+        .limit(5);
+      setUpcoming(data ?? []);
+    } catch {
+      // Не критично
+    }
   }
 
   async function checkLiveBroadcast() {
-    const now = new Date().toISOString();
+    try {
+      const now = new Date().toISOString();
 
-    const { data } = await supabase
-      .from('schedules')
-      .select('*')
-      .eq('channel_id', channelId)
-      .lte('start_time', now)
-      .gte('end_time', now)
-      .maybeSingle();
+      const { data } = await supabase
+        .from('schedules')
+        .select('*')
+        .eq('channel_id', channelId)
+        .lte('start_time', now)
+        .gte('end_time', now)
+        .maybeSingle();
 
-    setVideoUrl(data?.video_url ?? null);
-    setLoading(false);
+      setVideoUrl(data?.video_url ?? null);
+    } catch {
+      // Оставляем текущее состояние
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
     loadChannelInfo();
     checkLiveBroadcast();
+    loadUpcoming();
 
     const interval = setInterval(() => {
       checkLiveBroadcast();
@@ -514,6 +607,11 @@ function ChannelScreen({ channelId, user, onBack }: any) {
 
     return () => clearInterval(interval);
   }, [channelId]);
+
+  async function handleScheduled() {
+    await checkLiveBroadcast();
+    await loadUpcoming();
+  }
 
   if (loading) {
     return (
@@ -524,7 +622,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     );
   }
 
-  // Если идёт трансляция — открываем полноценный плеер
+  // Если идёт эфир — открываем плеер
   if (videoUrl) {
     return (
       <VideoPlayer
@@ -536,7 +634,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     );
   }
 
-  // Если эфира нет — заглушка «Не в эфире» + блок владельца
+  // Если эфира нет
   return (
     <ScrollView
       style={styles.page}
@@ -557,9 +655,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
             <Text style={styles.offAirEmoji}>📺</Text>
           </View>
 
-          <Text style={styles.offAirTitle}>
-            {channel?.name ?? 'Канал'}
-          </Text>
+          <Text style={styles.offAirTitle}>{channel?.name ?? 'Канал'}</Text>
 
           <View style={styles.offBadge}>
             <View style={styles.offBadgeDot} />
@@ -572,12 +668,40 @@ function ChannelScreen({ channelId, user, onBack }: any) {
           </Text>
         </View>
 
-        {/* Загрузка видео и планирование эфира — ТОЛЬКО владелец */}
+        {/* Ближайшие запланированные эфиры */}
+        {upcoming.length > 0 && (
+          <View style={styles.upcomingCard}>
+            <Text style={styles.upcomingTitle}>🗓 Ближайшие эфиры</Text>
+
+            {upcoming.map((item) => {
+              const start = new Date(item.start_time);
+              const end = new Date(item.end_time);
+              return (
+                <View key={item.id} style={styles.upcomingRow}>
+                  <Text style={styles.upcomingDate}>
+                    {start.toLocaleDateString()} •{' '}
+                    {start.toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}{' '}
+                    –{' '}
+                    {end.toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        )}
+
+        {/* Загрузка видео и планирование эфира — только владелец */}
         {owner ? (
           <OwnerUploadLive
             user={user}
             channelId={channelId}
-            onScheduled={checkLiveBroadcast}
+            onScheduled={handleScheduled}
           />
         ) : (
           <View style={styles.lockedCard}>
@@ -649,7 +773,9 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
               <Text
                 style={[
                   styles.roleBadgeText,
-                  owner ? styles.roleBadgeTextOwner : styles.roleBadgeTextViewer,
+                  owner
+                    ? styles.roleBadgeTextOwner
+                    : styles.roleBadgeTextViewer,
                 ]}
               >
                 {owner ? '👑 ВЛАДЕЛЕЦ' : '👀 ЗРИТЕЛЬ'}
@@ -665,10 +791,10 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
               {user.id}
             </Text>
           </View>
+
           <Text style={styles.hintText}>
             Нажми и удерживай ID, чтобы скопировать. Его можно вставить в
-            переменную OWNER_ID в файле OwnerPanel.tsx для дополнительной
-            защиты.
+            переменную OWNER_ID в файле OwnerPanel.tsx для дополнительной защиты.
           </Text>
 
           <TouchableOpacity
@@ -677,6 +803,7 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
               setCopiedHint(true);
               setTimeout(() => setCopiedHint(false), 1800);
             }}
+            activeOpacity={0.8}
           >
             <Text style={styles.copyBtnText}>
               {copiedHint ? '✅ ID выделен — скопируй!' : '📋 Показать подсказку'}
@@ -691,7 +818,7 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
         <TouchableOpacity
           style={styles.logoutBtn}
           onPress={onLogout}
-          activeOpacity={0.8}
+          activeOpacity={0.82}
         >
           <Text style={styles.logoutBtnText}>Выйти из аккаунта</Text>
         </TouchableOpacity>
@@ -705,7 +832,7 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
 }
 
 // ============================================================
-// СТИЛИ ПРИЛОЖЕНИЯ (полные, многострочные)
+// СТИЛИ ПРИЛОЖЕНИЯ (полные, без сжатия)
 // ============================================================
 const styles = StyleSheet.create({
   root: {
@@ -845,6 +972,10 @@ const styles = StyleSheet.create({
   noticeBoxError: {
     backgroundColor: 'rgba(239, 68, 68, 0.14)',
     borderColor: 'rgba(239, 68, 68, 0.55)',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    marginBottom: 14,
   },
 
   noticeBoxOk: {
@@ -861,6 +992,9 @@ const styles = StyleSheet.create({
 
   noticeTextError: {
     color: '#FCA5A5',
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 19,
   },
 
   noticeTextOk: {
@@ -1036,6 +1170,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 
+  channelStatsLine: {
+    color: '#64748B',
+    fontSize: 11,
+    marginTop: 4,
+    fontWeight: '600',
+  },
+
   channelArrow: {
     color: '#64748B',
     fontSize: 30,
@@ -1167,6 +1308,34 @@ const styles = StyleSheet.create({
     marginTop: 16,
     lineHeight: 20,
     maxWidth: 340,
+  },
+
+  upcomingCard: {
+    backgroundColor: '#12192B',
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: '#243255',
+    marginBottom: 14,
+  },
+
+  upcomingTitle: {
+    color: '#FFD166',
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 10,
+  },
+
+  upcomingRow: {
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#1E293B',
+  },
+
+  upcomingDate: {
+    color: '#CBD5E1',
+    fontSize: 13,
+    fontWeight: '600',
   },
 
   lockedCard: {
