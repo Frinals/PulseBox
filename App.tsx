@@ -1,3 +1,6 @@
+// App.tsx
+// PulseBox — личное видео-приложение с трансляциями по расписанию
+
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -11,11 +14,12 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
-  useWindowDimensions,
   KeyboardAvoidingView,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 import { supabase } from './supabase';
+import SplashIntro from './SplashIntro';
 import {
   isOwner,
   OWNER_EMAIL,
@@ -28,251 +32,90 @@ import VideoPlayer from './VideoPlayer';
 type Screen = 'channels' | 'channel' | 'settings';
 
 export default function App() {
-  const [loading, setLoading] = useState(true);
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [splashDone, setSplashDone] = useState(false);
   const [user, setUser] = useState<any>(null);
   const [screen, setScreen] = useState<Screen>('channels');
   const [channelId, setChannelId] = useState<string | null>(null);
-  const [introDone, setIntroDone] = useState(false);
 
   useEffect(() => {
+    let mounted = true;
+
     supabase.auth.getUser().then(({ data }) => {
+      if (!mounted) return;
       setUser(data.user ?? null);
-      setLoading(false);
+      setCheckingAuth(false);
     });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!mounted) return;
+        setUser(session?.user ?? null);
+      }
+    );
+
+    return () => {
+      mounted = false;
+      authListener?.subscription?.unsubscribe();
+    };
   }, []);
 
-  async function logout() {
+  async function handleLogout() {
     await supabase.auth.signOut();
     setUser(null);
+    setChannelId(null);
     setScreen('channels');
   }
 
-  if (loading) {
-    return (
-      <View style={s.splashLoading}>
-        <ActivityIndicator size="large" color="#FFB703" />
-      </View>
-    );
-  }
-
   return (
-    <View style={s.root}>
-      <View
-        style={[
-          StyleSheet.absoluteFill,
-          { zIndex: introDone ? 1 : 20 },
-        ]}
-        pointerEvents="none"
-      >
-        <SunIntro onComplete={() => setIntroDone(true)} />
-      </View>
-
-      <Animated.View style={[s.flex, { opacity: introDone ? 1 : 0, zIndex: 5 }]}>
-        {!user ? (
-          <AuthScreen onAuth={(u) => setUser(u)} />
-        ) : screen === 'channel' && channelId ? (
-          <ChannelScreen
-            channelId={channelId}
-            user={user}
-            onBack={() => {
-              setChannelId(null);
-              setScreen('channels');
-            }}
-          />
-        ) : screen === 'settings' ? (
-          <SettingsScreen
-            user={user}
-            onBack={() => setScreen('channels')}
-            onLogout={logout}
-          />
-        ) : (
-          <ChannelsScreen
-            user={user}
-            onOpen={(id) => {
-              setChannelId(id);
-              setScreen('channel');
-            }}
-            onSettings={() => setScreen('settings')}
-          />
-        )}
-      </Animated.View>
-    </View>
-  );
-}
-
-// ================= ПЛАВНОЕ СОЛНЦЕ =================
-function SunIntro({ onComplete }: { onComplete: () => void }) {
-  const { width, height } = useWindowDimensions();
-  const pos = useRef(new Animated.ValueXY({ x: 24, y: height - 140 })).current;
-  const scale = useRef(new Animated.Value(1)).current;
-  const rayRotate = useRef(new Animated.Value(0)).current;
-  const glowPulse = useRef(new Animated.Value(0)).current;
-  const [raysActive, setRaysActive] = useState(false);
-
-  useEffect(() => {
-    const size = 72;
-    const left = 24;
-    const right = Math.max(left + 50, width - size - 24);
-    const top = 74;
-    const bottom = Math.max(top + 50, height - size - 140);
-
-    const glide = (toX: number, toY: number, duration = 1200) =>
-      Animated.parallel([
-        Animated.timing(pos, {
-          toValue: { x: toX, y: toY },
-          duration,
-          easing: Easing.bezier(0.45, 0.05, 0.35, 1),
-          useNativeDriver: false,
-        }),
-        Animated.sequence([
-          Animated.timing(scale, {
-            toValue: 1.06,
-            duration: duration * 0.45,
-            easing: Easing.out(Easing.quad),
-            useNativeDriver: false,
-          }),
-          Animated.timing(scale, {
-            toValue: 0.95,
-            duration: duration * 0.55,
-            easing: Easing.inOut(Easing.quad),
-            useNativeDriver: false,
-          }),
-        ]),
-      ]);
-
-    const settle = (toX: number, toY: number, duration = 1400) =>
-      Animated.parallel([
-        Animated.timing(pos, {
-          toValue: { x: toX, y: toY },
-          duration,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }),
-        Animated.timing(scale, {
-          toValue: 1.2,
-          duration,
-          easing: Easing.out(Easing.back(1.1)),
-          useNativeDriver: false,
-        }),
-      ]);
-
-    Animated.sequence([
-      glide(left, top, 1250),
-      glide(right, top, 1200),
-      glide(right, bottom, 1250),
-      glide(left, bottom, 1200),
-      settle(width - size + 18, -34, 1450),
-    ]).start(() => {
-      setRaysActive(true);
-      onComplete();
-
-      Animated.loop(
-        Animated.timing(rayRotate, {
-          toValue: 1,
-          duration: 26000,
-          easing: Easing.linear,
-          useNativeDriver: false,
-        })
-      ).start();
-
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(glowPulse, {
-            toValue: 1,
-            duration: 2200,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: false,
-          }),
-          Animated.timing(glowPulse, {
-            toValue: 0,
-            duration: 2200,
-            easing: Easing.inOut(Easing.sin),
-            useNativeDriver: false,
-          }),
-        ])
-      ).start();
-    });
-  }, [width, height]);
-
-  const rotateInterpolate = rayRotate.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-  const glowScale = glowPulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.92, 1.18],
-  });
-  const glowOpacity = glowPulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.28, 0.52],
-  });
-
-  const rays = Array.from({ length: 14 });
-
-  return (
-    <View style={StyleSheet.absoluteFill}>
-      {raysActive && (
-        <Animated.View
-          style={[s.raysContainer, { transform: [{ rotate: rotateInterpolate }] }]}
-        >
-          {rays.map((_, i) => {
-            const long = i % 2 === 0;
-            return (
-              <View
-                key={i}
-                style={[
-                  s.ray,
-                  {
-                    height: long ? 120 : 82,
-                    backgroundColor: long
-                      ? 'rgba(255, 183, 3, 0.22)'
-                      : 'rgba(251, 146, 60, 0.16)',
-                    transform: [
-                      { rotate: `${i * (360 / rays.length)}deg` },
-                      { translateY: long ? 86 : 76 },
-                    ],
-                  },
-                ]}
-              />
-            );
-          })}
-        </Animated.View>
+    <View style={styles.root}>
+      {/* Основное приложение (показывается после заставки) */}
+      {splashDone && (
+        <View style={styles.appLayer}>
+          {!user ? (
+            <AuthScreen onAuth={(u) => setUser(u)} />
+          ) : screen === 'channel' && channelId ? (
+            <ChannelScreen
+              channelId={channelId}
+              user={user}
+              onBack={() => {
+                setChannelId(null);
+                setScreen('channels');
+              }}
+            />
+          ) : screen === 'settings' ? (
+            <SettingsScreen
+              user={user}
+              onBack={() => setScreen('channels')}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <ChannelsScreen
+              user={user}
+              onOpen={(id) => {
+                setChannelId(id);
+                setScreen('channel');
+              }}
+              onSettings={() => setScreen('settings')}
+            />
+          )}
+        </View>
       )}
 
-      {raysActive && (
-        <Animated.View
-          style={[
-            s.glowOrb,
-            { opacity: glowOpacity, transform: [{ scale: glowScale }] },
-          ]}
+      {/* Красивая заставка запуска */}
+      {!splashDone && (
+        <SplashIntro
+          isReady={!checkingAuth}
+          onComplete={() => setSplashDone(true)}
         />
       )}
-
-      <Animated.View
-        style={[
-          s.sunWrap,
-          {
-            transform: [
-              { translateX: pos.x },
-              { translateY: pos.y },
-              { scale },
-            ],
-          },
-        ]}
-      >
-        <View style={s.sunAuraOuter} />
-        <View style={s.sunAuraMid} />
-        <View style={s.sunOuter}>
-          <View style={s.sunMid}>
-            <View style={s.sunCore} />
-          </View>
-        </View>
-      </Animated.View>
     </View>
   );
 }
 
-// ================= АВТОРИЗАЦИЯ =================
+// ============================================================
+// ЭКРАН АВТОРИЗАЦИИ / РЕГИСТРАЦИИ
+// ============================================================
 function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -290,24 +133,29 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
     }
   }
 
-  async function submit() {
+  async function handleSubmit() {
     setNotice(null);
     const cleanEmail = email.trim().toLowerCase();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      return showNotice('Введи корректный email (name@mail.ru)', 'error');
+      showNotice('Введи корректный email (например, name@mail.ru)', 'error');
+      return;
     }
+
     if (password.length < 6) {
-      return showNotice('Пароль должен быть минимум 6 символов', 'error');
+      showNotice('Пароль должен быть минимум 6 символов', 'error');
+      return;
     }
 
     setBusy(true);
+
     try {
       if (mode === 'register') {
         const { data, error } = await supabase.auth.signUp({
           email: cleanEmail,
           password,
         });
+
         if (error) throw error;
 
         if (data.user) {
@@ -321,7 +169,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             onAuth(data.user);
           } else {
             showNotice(
-              'Аккаунт создан. Если включено подтверждение почты — перейди по ссылке в письме, затем войди.',
+              'Аккаунт создан. Если в Supabase включено подтверждение почты — перейди по ссылке из письма и войди.',
               'info'
             );
             setMode('login');
@@ -332,15 +180,23 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
           email: cleanEmail,
           password,
         });
+
         if (error) {
-          if (error.message.toLowerCase().includes('email not confirmed')) {
-            throw new Error('Email не подтверждён. Выключи Confirm email в Supabase.');
+          const msg = error.message.toLowerCase();
+
+          if (msg.includes('email not confirmed')) {
+            throw new Error(
+              'Email не подтверждён. Отключи «Confirm email» в Supabase → Authentication → Providers → Email.'
+            );
           }
-          if (error.message.toLowerCase().includes('invalid login credentials')) {
+
+          if (msg.includes('invalid login credentials')) {
             throw new Error('Неверный email или пароль.');
           }
+
           throw error;
         }
+
         if (data.user) {
           showNotice('Успешный вход!', 'ok');
           onAuth(data.user);
@@ -355,183 +211,276 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
 
   return (
     <KeyboardAvoidingView
-      style={s.flex}
+      style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={s.authScroll}
+        contentContainerStyle={styles.authScroll}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={s.brandBadge}>
-          <Text style={s.brandBadgeText}>🎬 PULSEBOX</Text>
-        </View>
-        <Text style={s.heroTitle}>Твой личный{'\n'}видео-эфир</Text>
-        <Text style={s.heroSub}>
-          Загружай ролики, ставь время трансляции и смотри в любой момент.
-        </Text>
-
-        <View style={s.authCard}>
-          <View style={s.tabs}>
-            <TouchableOpacity
-              style={[s.tab, mode === 'login' && s.tabActive]}
-              onPress={() => {
-                setMode('login');
-                setNotice(null);
-              }}
-            >
-              <Text style={[s.tabText, mode === 'login' && s.tabTextActive]}>
-                Вход
+        <View style={styles.webCenter}>
+          <View style={styles.authCard}>
+            <View style={styles.authHeader}>
+              <View style={styles.authBadge}>
+                <Text style={styles.authBadgeText}>🎬 PULSEBOX</Text>
+              </View>
+              <Text style={styles.authTitle}>
+                {mode === 'login' ? 'С возвращением!' : 'Создай аккаунт'}
               </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[s.tab, mode === 'register' && s.tabActive]}
-              onPress={() => {
-                setMode('register');
-                setNotice(null);
-              }}
-            >
-              <Text style={[s.tabText, mode === 'register' && s.tabTextActive]}>
-                Регистрация
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {notice && (
-            <View
-              style={[
-                s.noticeBox,
-                notice.type === 'error' && s.noticeError,
-                notice.type === 'ok' && s.noticeOk,
-              ]}
-            >
-              <Text
-                style={[
-                  s.noticeText,
-                  notice.type === 'error' && { color: '#FCA5A5' },
-                  notice.type === 'ok' && { color: '#86EFAC' },
-                ]}
-              >
-                {notice.text}
+              <Text style={styles.authSubtitle}>
+                {mode === 'login'
+                  ? 'Войди, чтобы смотреть эфиры и управлять каналами'
+                  : 'Регистрация занимает 10 секунд — твой ID появится в настройках'}
               </Text>
             </View>
-          )}
 
-          <Text style={s.inputLabel}>Email</Text>
-          <TextInput
-            style={s.input}
-            placeholder="name@example.com"
-            placeholderTextColor="#64748B"
-            autoCapitalize="none"
-            keyboardType="email-address"
-            value={email}
-            onChangeText={setEmail}
-            editable={!busy}
-          />
-          <Text style={s.inputLabel}>Пароль</Text>
-          <TextInput
-            style={s.input}
-            placeholder="Минимум 6 символов"
-            placeholderTextColor="#64748B"
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-            editable={!busy}
-          />
-          <TouchableOpacity style={s.primaryBtn} onPress={submit} disabled={busy}>
-            <Text style={s.primaryBtnText}>
-              {busy
-                ? 'Соединяемся...'
-                : mode === 'login'
-                ? 'Войти в эфир'
-                : 'Создать аккаунт'}
+            <View style={styles.tabsRow}>
+              <TouchableOpacity
+                style={[styles.tabBtn, mode === 'login' && styles.tabBtnActive]}
+                onPress={() => {
+                  setMode('login');
+                  setNotice(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    mode === 'login' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  Вход
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.tabBtn,
+                  mode === 'register' && styles.tabBtnActive,
+                ]}
+                onPress={() => {
+                  setMode('register');
+                  setNotice(null);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.tabBtnText,
+                    mode === 'register' && styles.tabBtnTextActive,
+                  ]}
+                >
+                  Регистрация
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {notice && (
+              <View
+                style={[
+                  styles.noticeBox,
+                  notice.type === 'error' && styles.noticeBoxError,
+                  notice.type === 'ok' && styles.noticeBoxOk,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.noticeText,
+                    notice.type === 'error' && styles.noticeTextError,
+                    notice.type === 'ok' && styles.noticeTextOk,
+                  ]}
+                >
+                  {notice.text}
+                </Text>
+              </View>
+            )}
+
+            <Text style={styles.fieldLabel}>Email</Text>
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="name@example.com"
+              placeholderTextColor="#64748B"
+              autoCapitalize="none"
+              keyboardType="email-address"
+              value={email}
+              onChangeText={setEmail}
+              editable={!busy}
+            />
+
+            <Text style={styles.fieldLabel}>Пароль</Text>
+            <TextInput
+              style={styles.fieldInput}
+              placeholder="Минимум 6 символов"
+              placeholderTextColor="#64748B"
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+              editable={!busy}
+            />
+
+            <TouchableOpacity
+              style={[styles.goldBtn, busy && styles.goldBtnDisabled]}
+              onPress={handleSubmit}
+              disabled={busy}
+            >
+              {busy ? (
+                <View style={styles.btnLoadingRow}>
+                  <ActivityIndicator color="#090C14" size="small" />
+                  <Text style={styles.goldBtnText}>  Подожди...</Text>
+                </View>
+              ) : (
+                <Text style={styles.goldBtnText}>
+                  {mode === 'login' ? 'Войти в эфир' : 'Создать аккаунт'}
+                </Text>
+              )}
+            </TouchableOpacity>
+
+            <Text style={styles.authFootnote}>
+              Нажимая кнопку, ты соглашаешься с правилами сервиса PulseBox.
             </Text>
-          </TouchableOpacity>
+          </View>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-// ================= СПИСОК КАНАЛОВ =================
+// ============================================================
+// ЭКРАН СПИСКА КАНАЛОВ
+// ============================================================
 function ChannelsScreen({ user, onOpen, onSettings }: any) {
   const [channels, setChannels] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const owner = isOwner(user);
 
-  async function load() {
-    const { data } = await supabase
+  async function loadChannels(silent = false) {
+    if (!silent) setLoading(true);
+    const { data, error } = await supabase
       .from('channels')
       .select('*')
       .order('created_at', { ascending: false });
-    setChannels(data ?? []);
+
+    if (!error) {
+      setChannels(data ?? []);
+    }
+    setLoading(false);
+    setRefreshing(false);
   }
 
   useEffect(() => {
-    load();
+    loadChannels();
   }, []);
 
   return (
-    <ScrollView style={s.page} contentContainerStyle={{ paddingBottom: 50 }}>
-      <View style={s.topBar}>
-        <View>
-          <Text style={s.pageTitle}>Каналы</Text>
-          <Text style={s.pageSub}>
-            {owner ? '👑 Режим владельца' : 'Смотри доступные эфиры'}
-          </Text>
-        </View>
-        <TouchableOpacity style={s.iconBtn} onPress={onSettings}>
-          <Text style={{ fontSize: 20 }}>⚙️</Text>
-        </TouchableOpacity>
-      </View>
-
-      {owner && (
-        <OwnerCreateChannel user={user} onCreated={load} />
-      )}
-
-      <FlatList
-        data={channels}
-        scrollEnabled={false}
-        keyExtractor={(c) => c.id}
-        contentContainerStyle={{ paddingTop: 10 }}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={s.channelCard} onPress={() => onOpen(item.id)}>
-            <View style={s.channelAvatar}>
-              <Text style={{ fontSize: 22 }}>📺</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.channelName}>{item.name}</Text>
-              <Text style={s.channelMeta}>
-                {owner && item.owner_id === user.id
-                  ? '👑 Твой канал'
-                  : 'Канал сообщества'}
-              </Text>
-            </View>
-            <Text style={s.arrow}>›</Text>
-          </TouchableOpacity>
-        )}
-        ListEmptyComponent={
-          <View style={s.emptyBox}>
-            <Text style={{ fontSize: 46 }}>🎬</Text>
-            <Text style={s.emptyTitle}>Пока нет каналов</Text>
-            <Text style={s.emptySub}>
+    <ScrollView
+      style={styles.page}
+      contentContainerStyle={styles.pageContent}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.webCenter}>
+        {/* Верхняя панель */}
+        <View style={styles.topBar}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pageTitle}>Каналы</Text>
+            <Text style={styles.pageSubtitle}>
               {owner
-                ? 'Создай первый канал выше и запусти эфир'
-                : 'Владелец ещё не добавил каналы'}
+                ? `👑 Режим владельца (${OWNER_EMAIL})`
+                : 'Выбирай канал и смотри эфиры'}
             </Text>
           </View>
-        }
-      />
+
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => loadChannels(true)}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.iconBtnText}>↻</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.iconBtn, { marginLeft: 10 }]}
+            onPress={onSettings}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.iconBtnText}>⚙️</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Блок создания канала — виден ТОЛЬКО владельцу */}
+        {owner && (
+          <OwnerCreateChannel user={user} onCreated={() => loadChannels(true)} />
+        )}
+
+        {/* Заголовок списка */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Все каналы</Text>
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>{channels.length}</Text>
+          </View>
+        </View>
+
+        {loading ? (
+          <View style={styles.loadingBox}>
+            <ActivityIndicator size="large" color="#FFB703" />
+            <Text style={styles.loadingBoxText}>Загружаем каналы...</Text>
+          </View>
+        ) : (
+          <FlatList
+            data={channels}
+            scrollEnabled={false}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => {
+              const mine = owner && item.owner_id === user.id;
+              return (
+                <TouchableOpacity
+                  style={styles.channelCard}
+                  onPress={() => onOpen(item.id)}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.channelAvatar}>
+                    <Text style={styles.channelAvatarEmoji}>📺</Text>
+                  </View>
+
+                  <View style={styles.channelInfo}>
+                    <Text style={styles.channelName}>{item.name}</Text>
+                    <Text style={styles.channelMeta}>
+                      {mine
+                        ? '👑 Твой канал • нажми, чтобы управлять эфиром'
+                        : 'Канал сообщества • нажми, чтобы смотреть'}
+                    </Text>
+                  </View>
+
+                  <Text style={styles.channelArrow}>›</Text>
+                </TouchableOpacity>
+              );
+            }}
+            ListEmptyComponent={
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyEmoji}>🎬</Text>
+                <Text style={styles.emptyTitle}>Пока нет каналов</Text>
+                <Text style={styles.emptySubtitle}>
+                  {owner
+                    ? 'Создай первый канал в блоке выше и запусти трансляцию.'
+                    : 'Владелец ещё не добавил ни одного канала.'}
+                </Text>
+              </View>
+            }
+          />
+        )}
+      </View>
     </ScrollView>
   );
 }
 
-// ================= ЭКРАН КАНАЛА =================
+// ============================================================
+// ЭКРАН КАНАЛА (НЕ В ЭФИРЕ / ПРОСМОТР)
+// ============================================================
 function ChannelScreen({ channelId, user, onBack }: any) {
   const [channel, setChannel] = useState<any>(null);
-  const [video, setVideo] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const owner = isOwner(user);
 
-  async function loadChannel() {
+  async function loadChannelInfo() {
     const { data } = await supabase
       .from('channels')
       .select('*')
@@ -540,8 +489,9 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     setChannel(data);
   }
 
-  async function checkLive() {
+  async function checkLiveBroadcast() {
     const now = new Date().toISOString();
+
     const { data } = await supabase
       .from('schedules')
       .select('*')
@@ -549,209 +499,281 @@ function ChannelScreen({ channelId, user, onBack }: any) {
       .lte('start_time', now)
       .gte('end_time', now)
       .maybeSingle();
-    setVideo(data?.video_url ?? null);
+
+    setVideoUrl(data?.video_url ?? null);
     setLoading(false);
   }
 
   useEffect(() => {
-    loadChannel();
-    checkLive();
-    const t = setInterval(checkLive, 10000);
-    return () => clearInterval(t);
+    loadChannelInfo();
+    checkLiveBroadcast();
+
+    const interval = setInterval(() => {
+      checkLiveBroadcast();
+    }, 10000);
+
+    return () => clearInterval(interval);
   }, [channelId]);
 
   if (loading) {
     return (
-      <View style={s.splashLoading}>
+      <View style={styles.fullScreenLoader}>
         <ActivityIndicator size="large" color="#FFB703" />
+        <Text style={styles.loadingBoxText}>Проверяем эфир...</Text>
       </View>
     );
   }
 
-  if (!video) {
+  // Если идёт трансляция — открываем полноценный плеер
+  if (videoUrl) {
     return (
-      <ScrollView style={s.page}>
-        <TouchableOpacity style={s.backBtn} onPress={onBack}>
-          <Text style={s.backBtnText}>← Все каналы</Text>
+      <VideoPlayer
+        uri={videoUrl}
+        channelId={channelId}
+        title={channel?.name}
+        onBack={onBack}
+      />
+    );
+  }
+
+  // Если эфира нет — заглушка «Не в эфире» + блок владельца
+  return (
+    <ScrollView
+      style={styles.page}
+      contentContainerStyle={styles.pageContent}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.webCenter}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={onBack}
+          activeOpacity={0.75}
+        >
+          <Text style={styles.backBtnText}>← Все каналы</Text>
         </TouchableOpacity>
 
-        <View style={s.offAirBox}>
-          <View style={s.offAirCircle}>
-            <Text style={{ fontSize: 54 }}>📺</Text>
+        <View style={styles.offAirCard}>
+          <View style={styles.offAirCircle}>
+            <Text style={styles.offAirEmoji}>📺</Text>
           </View>
-          <Text style={s.offAirTitle}>{channel?.name ?? 'Канал'}</Text>
-          <View style={s.offBadge}>
-            <Text style={s.offBadgeText}>НЕ В ЭФИРЕ</Text>
+
+          <Text style={styles.offAirTitle}>
+            {channel?.name ?? 'Канал'}
+          </Text>
+
+          <View style={styles.offBadge}>
+            <View style={styles.offBadgeDot} />
+            <Text style={styles.offBadgeText}>НЕ В ЭФИРЕ</Text>
           </View>
-          <Text style={s.offAirSub}>
-            Сейчас трансляция не идёт. Загляни позже!
+
+          <Text style={styles.offAirSubtitle}>
+            Сейчас трансляция не идёт. Как только владелец запустит ролик по
+            расписанию — здесь автоматически появится видео.
           </Text>
         </View>
 
+        {/* Загрузка видео и планирование эфира — ТОЛЬКО владелец */}
         {owner ? (
           <OwnerUploadLive
             user={user}
             channelId={channelId}
-            onScheduled={checkLive}
+            onScheduled={checkLiveBroadcast}
           />
         ) : (
-          <Text style={s.lockedNote}>
-            🔒 Загружать видео и запускать эфиры может только владелец
-          </Text>
+          <View style={styles.lockedCard}>
+            <Text style={styles.lockedCardTitle}>🔒 Закрытая зона</Text>
+            <Text style={styles.lockedCardText}>
+              Загружать видео и запускать эфиры может только владелец
+              приложения.
+            </Text>
+          </View>
         )}
-      </ScrollView>
-    );
-  }
-
-  return (
-    <VideoPlayer
-      uri={video}
-      channelId={channelId}
-      title={channel?.name}
-      onBack={onBack}
-    />
-  );
-}
-
-// ================= НАСТРОЙКИ =================
-function SettingsScreen({ user, onBack, onLogout }: any) {
-  const owner = isOwner(user);
-
-  return (
-    <ScrollView
-      style={s.page}
-      contentContainerStyle={{ paddingTop: 65, paddingBottom: 50 }}
-    >
-      <TouchableOpacity style={s.backBtn} onPress={onBack}>
-        <Text style={s.backBtnText}>← Назад</Text>
-      </TouchableOpacity>
-      <Text style={s.pageTitle}>Настройки</Text>
-
-      <View style={s.cardBox}>
-        <Text style={s.inputLabel}>Мой ID</Text>
-        <Text selectable style={s.idText}>
-          {user.id}
-        </Text>
-        <Text style={s.hint}>
-          Скопируй и вставь в OWNER_ID в файле OwnerPanel.tsx
-        </Text>
-        <Text
-          style={[
-            s.hint,
-            { color: owner ? '#4ADE80' : '#94A3B8', marginTop: 10 },
-          ]}
-        >
-          {owner
-            ? `👑 Владелец: ${OWNER_EMAIL}`
-            : `Аккаунт зрителя (${user.email})`}
-        </Text>
       </View>
-
-      <OwnerAnalyticsAndSchedule user={user} />
-
-      <TouchableOpacity style={s.logoutBtn} onPress={onLogout}>
-        <Text style={s.logoutBtnText}>Выйти из аккаунта</Text>
-      </TouchableOpacity>
     </ScrollView>
   );
 }
 
-// ================= СТИЛИ =================
-const s = StyleSheet.create({
+// ============================================================
+// ЭКРАН НАСТРОЕК
+// ============================================================
+function SettingsScreen({ user, onBack, onLogout }: any) {
+  const owner = isOwner(user);
+  const [copiedHint, setCopiedHint] = useState(false);
+
+  return (
+    <ScrollView
+      style={styles.page}
+      contentContainerStyle={styles.pageContent}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.webCenter}>
+        <View style={styles.topBar}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.pageTitle}>Настройки</Text>
+            <Text style={styles.pageSubtitle}>
+              Профиль, ID и панель владельца
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.backBtnCompact}
+            onPress={onBack}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.backBtnText}>← Назад</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Карточка профиля */}
+        <View style={styles.profileCard}>
+          <View style={styles.profileHeaderRow}>
+            <View style={styles.profileAvatar}>
+              <Text style={styles.profileAvatarText}>
+                {(user.email?.[0] ?? 'U').toUpperCase()}
+              </Text>
+            </View>
+
+            <View style={{ flex: 1, marginLeft: 14 }}>
+              <Text style={styles.profileName}>
+                {user.email?.split('@')[0] ?? 'Пользователь'}
+              </Text>
+              <Text style={styles.profileEmail}>{user.email}</Text>
+            </View>
+
+            <View
+              style={[
+                styles.roleBadge,
+                owner ? styles.roleBadgeOwner : styles.roleBadgeViewer,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.roleBadgeText,
+                  owner ? styles.roleBadgeTextOwner : styles.roleBadgeTextViewer,
+                ]}
+              >
+                {owner ? '👑 ВЛАДЕЛЕЦ' : '👀 ЗРИТЕЛЬ'}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.divider} />
+
+          <Text style={styles.fieldLabel}>Мой уникальный ID</Text>
+          <View style={styles.idBox}>
+            <Text selectable style={styles.idValue}>
+              {user.id}
+            </Text>
+          </View>
+          <Text style={styles.hintText}>
+            Нажми и удерживай ID, чтобы скопировать. Его можно вставить в
+            переменную OWNER_ID в файле OwnerPanel.tsx для дополнительной
+            защиты.
+          </Text>
+
+          <TouchableOpacity
+            style={styles.copyBtn}
+            onPress={() => {
+              setCopiedHint(true);
+              setTimeout(() => setCopiedHint(false), 1800);
+            }}
+          >
+            <Text style={styles.copyBtnText}>
+              {copiedHint ? '✅ ID выделен — скопируй!' : '📋 Показать подсказку'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Графики и расписание — компонент сам скрывает контент для не-владельца */}
+        <OwnerAnalyticsAndSchedule user={user} />
+
+        {/* Кнопка выхода */}
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={onLogout}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.logoutBtnText}>Выйти из аккаунта</Text>
+        </TouchableOpacity>
+
+        <Text style={styles.versionFooter}>
+          PulseBox • версия 1.0 • личный видео-эфир
+        </Text>
+      </View>
+    </ScrollView>
+  );
+}
+
+// ============================================================
+// СТИЛИ ПРИЛОЖЕНИЯ (полные, многострочные)
+// ============================================================
+const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#090C14',
   },
+
+  appLayer: {
+    flex: 1,
+    backgroundColor: '#090C14',
+  },
+
   flex: {
     flex: 1,
   },
-  splashLoading: {
+
+  webCenter: {
+    width: '100%',
+    maxWidth: 560,
+    alignSelf: 'center',
+  },
+
+  fullScreenLoader: {
     flex: 1,
     backgroundColor: '#090C14',
-    justifyContent: 'center',
     alignItems: 'center',
+    justifyContent: 'center',
   },
 
-  sunWrap: {
-    position: 'absolute',
-    width: 72,
-    height: 72,
+  loadingBox: {
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sunAuraOuter: {
-    position: 'absolute',
-    width: 136,
-    height: 136,
-    borderRadius: 68,
-    backgroundColor: 'rgba(251, 146, 60, 0.10)',
-  },
-  sunAuraMid: {
-    position: 'absolute',
-    width: 98,
-    height: 98,
-    borderRadius: 49,
-    backgroundColor: 'rgba(255, 183, 3, 0.20)',
-  },
-  sunOuter: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#FB923C',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#FFB703',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.95,
-    shadowRadius: 20,
-    elevation: 14,
-  },
-  sunMid: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#FFB703',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sunCore: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: '#FFF3B0',
-  },
-  raysContainer: {
-    position: 'absolute',
-    top: -95,
-    right: -95,
-    width: 260,
-    height: 260,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ray: {
-    position: 'absolute',
-    width: 4,
-    borderRadius: 4,
-  },
-  glowOrb: {
-    position: 'absolute',
-    top: -48,
-    right: -48,
-    width: 150,
-    height: 150,
-    borderRadius: 75,
-    backgroundColor: 'rgba(251, 146, 60, 0.26)',
+    paddingVertical: 42,
+    backgroundColor: '#12192B',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#243255',
+    marginTop: 8,
   },
 
+  loadingBoxText: {
+    color: '#94A3B8',
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 12,
+  },
+
+  // ---------- Авторизация ----------
   authScroll: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingHorizontal: 22,
-    paddingTop: 70,
+    paddingHorizontal: 20,
+    paddingTop: 64,
     paddingBottom: 40,
   },
-  brandBadge: {
+
+  authCard: {
+    backgroundColor: '#12192B',
+    borderRadius: 24,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: '#243255',
+  },
+
+  authHeader: {
+    marginBottom: 18,
+  },
+
+  authBadge: {
     alignSelf: 'flex-start',
     backgroundColor: 'rgba(255, 183, 3, 0.14)',
     borderWidth: 1,
@@ -759,137 +781,176 @@ const s = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    marginBottom: 16,
+    marginBottom: 14,
   },
-  brandBadgeText: {
+
+  authBadgeText: {
     color: '#FFD166',
     fontWeight: '800',
     fontSize: 12,
     letterSpacing: 1.2,
   },
-  heroTitle: {
-    fontSize: 34,
-    fontWeight: '800',
+
+  authTitle: {
+    fontSize: 30,
+    fontWeight: '900',
     color: '#FFFFFF',
-    lineHeight: 40,
-    marginBottom: 10,
+    marginBottom: 6,
   },
-  heroSub: {
+
+  authSubtitle: {
+    fontSize: 14,
     color: '#94A3B8',
-    fontSize: 15,
-    lineHeight: 21,
-    marginBottom: 24,
-    maxWidth: 320,
+    lineHeight: 20,
   },
-  authCard: {
-    backgroundColor: '#12192B',
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    borderColor: '#243255',
-  },
-  tabs: {
+
+  tabsRow: {
     flexDirection: 'row',
     backgroundColor: '#0C1222',
     borderRadius: 14,
     padding: 4,
-    marginBottom: 16,
+    marginBottom: 18,
   },
-  tab: {
+
+  tabBtn: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 11,
     alignItems: 'center',
     borderRadius: 10,
   },
-  tabActive: {
+
+  tabBtnActive: {
     backgroundColor: '#FFB703',
   },
-  tabText: {
+
+  tabBtnText: {
     color: '#94A3B8',
-    fontWeight: '700',
+    fontWeight: '800',
     fontSize: 14,
   },
-  tabTextActive: {
+
+  tabBtnTextActive: {
     color: '#090C14',
   },
+
   noticeBox: {
     backgroundColor: 'rgba(56, 189, 248, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.4)',
+    borderColor: 'rgba(56, 189, 248, 0.42)',
     borderRadius: 12,
-    padding: 10,
-    marginBottom: 12,
+    padding: 12,
+    marginBottom: 14,
   },
-  noticeError: {
+
+  noticeBoxError: {
     backgroundColor: 'rgba(239, 68, 68, 0.14)',
-    borderColor: 'rgba(239, 68, 68, 0.5)',
+    borderColor: 'rgba(239, 68, 68, 0.55)',
   },
-  noticeOk: {
+
+  noticeBoxOk: {
     backgroundColor: 'rgba(34, 197, 94, 0.14)',
-    borderColor: 'rgba(34, 197, 94, 0.5)',
+    borderColor: 'rgba(34, 197, 94, 0.55)',
   },
+
   noticeText: {
     color: '#BAE6FD',
     fontSize: 13,
     fontWeight: '600',
-    lineHeight: 18,
+    lineHeight: 19,
   },
-  inputLabel: {
+
+  noticeTextError: {
+    color: '#FCA5A5',
+  },
+
+  noticeTextOk: {
+    color: '#86EFAC',
+  },
+
+  fieldLabel: {
     color: '#CBD5E1',
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
     marginBottom: 6,
     marginTop: 4,
   },
-  input: {
+
+  fieldInput: {
     backgroundColor: '#0C1222',
     borderWidth: 1,
     borderColor: '#27365A',
     borderRadius: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 13,
     color: '#FFFFFF',
     fontSize: 15,
     marginBottom: 14,
   },
-  primaryBtn: {
+
+  goldBtn: {
     backgroundColor: '#FFB703',
     borderRadius: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
     alignItems: 'center',
     marginTop: 6,
   },
-  primaryBtnText: {
+
+  goldBtnDisabled: {
+    opacity: 0.65,
+  },
+
+  goldBtnText: {
     color: '#090C14',
-    fontWeight: '800',
+    fontWeight: '900',
     fontSize: 15,
   },
 
+  btnLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+
+  authFootnote: {
+    color: '#64748B',
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 14,
+    lineHeight: 17,
+  },
+
+  // ---------- Общие страницы ----------
   page: {
     flex: 1,
     backgroundColor: '#090C14',
-    paddingHorizontal: 20,
-    paddingTop: 60,
   },
+
+  pageContent: {
+    paddingHorizontal: 20,
+    paddingTop: 56,
+    paddingBottom: 48,
+  },
+
   topBar: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 20,
   },
+
   pageTitle: {
     fontSize: 28,
-    fontWeight: '800',
+    fontWeight: '900',
     color: '#FFFFFF',
   },
-  pageSub: {
+
+  pageSubtitle: {
+    fontSize: 13,
     color: '#94A3B8',
-    fontSize: 14,
     marginTop: 4,
   },
+
   iconBtn: {
-    width: 46,
-    height: 46,
+    width: 44,
+    height: 44,
     borderRadius: 14,
     backgroundColor: '#12192B',
     borderWidth: 1,
@@ -897,147 +958,378 @@ const s = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
+  iconBtnText: {
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: '800',
+  },
+
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 22,
+    marginBottom: 12,
+  },
+
+  sectionTitle: {
+    color: '#E2E8F0',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+
+  countPill: {
+    marginLeft: 10,
+    backgroundColor: 'rgba(255, 183, 3, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 183, 3, 0.4)',
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+
+  countPillText: {
+    color: '#FFD166',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+
+  // ---------- Карточка канала ----------
   channelCard: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#12192B',
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 18,
+    padding: 15,
     marginBottom: 12,
     borderWidth: 1,
     borderColor: '#243255',
   },
+
   channelAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 50,
+    height: 50,
+    borderRadius: 15,
     backgroundColor: 'rgba(255, 183, 3, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 14,
   },
+
+  channelAvatarEmoji: {
+    fontSize: 23,
+  },
+
+  channelInfo: {
+    flex: 1,
+  },
+
   channelName: {
     color: '#FFFFFF',
     fontSize: 17,
-    fontWeight: '700',
+    fontWeight: '800',
   },
+
   channelMeta: {
     color: '#94A3B8',
     fontSize: 12,
-    marginTop: 3,
+    marginTop: 4,
   },
-  arrow: {
+
+  channelArrow: {
     color: '#64748B',
-    fontSize: 28,
+    fontSize: 30,
+    fontWeight: '700',
     marginLeft: 8,
   },
+
   emptyBox: {
     alignItems: 'center',
-    paddingVertical: 50,
+    paddingVertical: 46,
+    paddingHorizontal: 20,
+    backgroundColor: '#12192B',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: '#243255',
   },
+
+  emptyEmoji: {
+    fontSize: 48,
+  },
+
   emptyTitle: {
     color: '#FFFFFF',
     fontSize: 19,
-    fontWeight: '700',
+    fontWeight: '800',
     marginTop: 12,
   },
-  emptySub: {
+
+  emptySubtitle: {
     color: '#94A3B8',
     fontSize: 14,
     textAlign: 'center',
-    marginTop: 6,
+    marginTop: 8,
+    lineHeight: 20,
   },
+
+  // ---------- Назад / Не в эфире ----------
   backBtn: {
     alignSelf: 'flex-start',
     backgroundColor: '#12192B',
     borderWidth: 1,
     borderColor: '#243255',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 12,
-    marginBottom: 22,
+    marginBottom: 18,
   },
+
+  backBtnCompact: {
+    backgroundColor: '#12192B',
+    borderWidth: 1,
+    borderColor: '#243255',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+  },
+
   backBtnText: {
     color: '#FFFFFF',
-    fontWeight: '600',
+    fontWeight: '700',
+    fontSize: 13,
   },
-  offAirBox: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 30,
-  },
-  offAirCircle: {
-    width: 110,
-    height: 110,
-    borderRadius: 55,
+
+  offAirCard: {
     backgroundColor: '#12192B',
+    borderRadius: 24,
+    paddingVertical: 34,
+    paddingHorizontal: 22,
+    borderWidth: 1,
+    borderColor: '#243255',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+
+  offAirCircle: {
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    backgroundColor: '#0C1222',
     borderWidth: 1,
     borderColor: '#243255',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 18,
   },
+
+  offAirEmoji: {
+    fontSize: 52,
+  },
+
   offAirTitle: {
     color: '#FFFFFF',
     fontSize: 24,
-    fontWeight: '800',
+    fontWeight: '900',
+    textAlign: 'center',
   },
+
   offBadge: {
-    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
     backgroundColor: 'rgba(239, 68, 68, 0.16)',
     borderWidth: 1,
     borderColor: 'rgba(239, 68, 68, 0.5)',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
     borderRadius: 999,
   },
+
+  offBadgeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#F87171',
+    marginRight: 7,
+  },
+
   offBadgeText: {
     color: '#F87171',
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '900',
     letterSpacing: 1,
   },
-  offAirSub: {
+
+  offAirSubtitle: {
     color: '#94A3B8',
-    marginTop: 14,
+    fontSize: 14,
     textAlign: 'center',
-    maxWidth: 260,
+    marginTop: 16,
+    lineHeight: 20,
+    maxWidth: 340,
   },
-  lockedNote: {
-    color: '#64748B',
-    fontSize: 13,
-    marginTop: 10,
-    textAlign: 'center',
-  },
-  cardBox: {
+
+  lockedCard: {
     backgroundColor: '#12192B',
     borderRadius: 18,
-    padding: 16,
+    padding: 18,
     borderWidth: 1,
     borderColor: '#243255',
-    marginTop: 14,
+    alignItems: 'center',
   },
-  idText: {
+
+  lockedCardTitle: {
+    color: '#E2E8F0',
+    fontSize: 15,
+    fontWeight: '800',
+    marginBottom: 6,
+  },
+
+  lockedCardText: {
+    color: '#94A3B8',
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+
+  // ---------- Настройки ----------
+  profileCard: {
+    backgroundColor: '#12192B',
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#243255',
+    marginBottom: 14,
+  },
+
+  profileHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+
+  profileAvatar: {
+    width: 50,
+    height: 50,
+    borderRadius: 16,
+    backgroundColor: '#FFB703',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  profileAvatarText: {
+    color: '#090C14',
+    fontSize: 22,
+    fontWeight: '900',
+  },
+
+  profileName: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+  },
+
+  profileEmail: {
+    color: '#94A3B8',
+    fontSize: 13,
+    marginTop: 2,
+  },
+
+  roleBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+
+  roleBadgeOwner: {
+    backgroundColor: 'rgba(255, 183, 3, 0.16)',
+    borderColor: 'rgba(255, 183, 3, 0.5)',
+  },
+
+  roleBadgeViewer: {
+    backgroundColor: 'rgba(148, 163, 184, 0.14)',
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+  },
+
+  roleBadgeText: {
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+
+  roleBadgeTextOwner: {
+    color: '#FFD166',
+  },
+
+  roleBadgeTextViewer: {
+    color: '#CBD5E1',
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: '#1E293B',
+    marginVertical: 16,
+  },
+
+  idBox: {
+    backgroundColor: '#0C1222',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#27365A',
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+
+  idValue: {
     color: '#FFD166',
     fontSize: 12,
-    marginTop: 6,
+    fontWeight: '700',
   },
-  hint: {
+
+  hintText: {
     color: '#64748B',
     fontSize: 12,
-    marginTop: 6,
+    marginTop: 8,
+    lineHeight: 17,
   },
+
+  copyBtn: {
+    marginTop: 14,
+    backgroundColor: '#0C1222',
+    borderWidth: 1,
+    borderColor: '#27365A',
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+
+  copyBtnText: {
+    color: '#CBD5E1',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+
   logoutBtn: {
-    marginTop: 24,
-    paddingVertical: 14,
+    marginTop: 22,
+    paddingVertical: 15,
     alignItems: 'center',
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.4)',
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderColor: 'rgba(239, 68, 68, 0.45)',
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
   },
+
   logoutBtnText: {
     color: '#F87171',
-    fontWeight: '700',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+
+  versionFooter: {
+    color: '#475569',
+    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 22,
+    fontWeight: '600',
   },
 });
