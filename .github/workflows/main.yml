@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: "pages"
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -26,9 +26,8 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 🛡️ Автоподготовка файлов и обходов ошибок
+      - name: 🛡️ Автоподготовка файлов
         run: |
-          # 1. Если App.tsx лежит в подпапке — копируем в корень
           if [ ! -f App.tsx ] && [ ! -f App.js ] && [ ! -f App.jsx ]; then
             APP_FILE=$(find . -maxdepth 4 -type f \( -name "App.tsx" -o -name "App.js" -o -name "App.jsx" \) ! -path "*/node_modules/*" | head -n 1)
             if [ -n "$APP_FILE" ]; then
@@ -36,12 +35,10 @@ jobs:
             fi
           fi
 
-          # 2. Если нет index.js — создаём
           if [ ! -f index.js ]; then
             printf "import { registerRootComponent } from 'expo';\nimport App from './App';\nregisterRootComponent(App);\n" > index.js
           fi
 
-          # 3. Если нет metro.config.js — создаём (обход @opentelemetry/api)
           if [ ! -f metro.config.js ]; then
             printf "const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nconfig.resolver.unstable_enablePackageExports = false;\nconfig.resolver.resolverMainFields = ['react-native', 'browser', 'main'];\nmodule.exports = config;\n" > metro.config.js
           fi
