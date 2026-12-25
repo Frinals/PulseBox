@@ -24,19 +24,68 @@ jobs:
 
       - name: 🛡️ Автоподготовка файлов
         run: |
-          if [ ! -f App.tsx ] && [ ! -f App.js ] && [ ! -f App.jsx ]; then
-            APP_FILE=$(find . -maxdepth 4 -type f \( -name "App.tsx" -o -name "App.js" -o -name "App.jsx" \) ! -path "*/node_modules/*" | head -n 1)
-            if [ -n "$APP_FILE" ]; then
-              cp "$APP_FILE" ./App.tsx
-            fi
-          fi
-
           if [ ! -f index.js ]; then
             printf "import { registerRootComponent } from 'expo';\nimport App from './App';\nregisterRootComponent(App);\n" > index.js
           fi
 
           if [ ! -f metro.config.js ]; then
             printf "const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nconfig.resolver.unstable_enablePackageExports = false;\nconfig.resolver.resolverMainFields = ['react-native', 'browser', 'main'];\nmodule.exports = config;\n" > metro.config.js
+          fi
+
+          # Если забыл создать VideoPlayer.tsx — создаём автоматически
+          if [ ! -f VideoPlayer.tsx ]; then
+            cat > VideoPlayer.tsx << 'EOF'
+          import React, { useRef, useState } from 'react';
+          import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+          import { Video, ResizeMode } from 'expo-av';
+
+          export default function VideoPlayer({ uri, title, onBack }: any) {
+            const videoRef = useRef<Video>(null);
+            const [playing, setPlaying] = useState(true);
+            const [pos, setPos] = useState(0);
+
+            async function toggle() {
+              if (!videoRef.current) return;
+              if (playing) {
+                const st = await videoRef.current.getStatusAsync();
+                if (st.isLoaded) setPos(st.positionMillis ?? 0);
+                await videoRef.current.pauseAsync();
+                setPlaying(false);
+              } else {
+                await videoRef.current.playFromPositionAsync(pos || 0);
+                setPlaying(true);
+              }
+            }
+
+            return (
+              <View style={{ flex: 1, backgroundColor: '#000' }}>
+                <Video
+                  ref={videoRef}
+                  source={{ uri }}
+                  style={{ flex: 1 }}
+                  resizeMode={ResizeMode.CONTAIN}
+                  useNativeControls={false}
+                  shouldPlay
+                  onPlaybackStatusUpdate={(st) => {
+                    if (st.isLoaded && playing) setPos(st.positionMillis ?? 0);
+                  }}
+                />
+                <TouchableOpacity
+                  onPress={onBack}
+                  style={{ position: 'absolute', top: 40, left: 14, backgroundColor: 'rgba(0,0,0,0.7)', padding: 10, borderRadius: 10 }}
+                >
+                  <Text style={{ color: '#fff', fontWeight: '700' }}>← Назад</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={toggle}
+                  style={{ position: 'absolute', alignSelf: 'center', top: '45%', backgroundColor: 'rgba(255,183,3,0.92)', width: 70, height: 70, borderRadius: 35, alignItems: 'center', justifyContent: 'center' }}
+                >
+                  <Text style={{ fontSize: 24, fontWeight: '900', color: '#090C14' }}>{playing ? '❚❚' : '▶'}</Text>
+                </TouchableOpacity>
+              </View>
+            );
+          }
+          EOF
           fi
 
       - name: 📦 Install dependencies
