@@ -1,12 +1,13 @@
 // SplashIntro.tsx
-// Красивая анимированная заставка при запуске / входе в PulseBox
-// Работает и на телефоне (Android/iOS), и в браузере (GitHub Pages)
+// Большая кинематографичная заставка PulseBox
+// Без кнопки «Пропустить» и без лишних надписей.
+// Солнце плавно и медленно проходит по углам и прячется в правом верхнем,
+// пуская многослойные вращающиеся лучи, искры и мягкое пульсирующее свечение.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
   Animated,
   Easing,
@@ -14,18 +15,14 @@ import {
 } from 'react-native';
 
 type SplashIntroProps = {
-  // true, когда проверка сессии Supabase уже завершилась
   isReady: boolean;
-  // вызывается, когда заставка полностью растаяла
   onComplete: () => void;
 };
 
 // ============================================================
-// ВСПОМОГАТЕЛЬНЫЕ КОМПОНЕНТЫ
+// 1. МЕРЦАЮЩАЯ ЗВЕЗДА (3 глубины яркости)
 // ============================================================
-
-// Мерцающая звезда на фоне
-function Star({
+function TwinkleStar({
   x,
   y,
   size,
@@ -34,6 +31,7 @@ function Star({
   minOpacity,
   maxOpacity,
   color,
+  glow,
 }: {
   x: number;
   y: number;
@@ -43,11 +41,12 @@ function Star({
   minOpacity: number;
   maxOpacity: number;
   color: string;
+  glow: boolean;
 }) {
   const pulse = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const anim = Animated.loop(
+    const loop = Animated.loop(
       Animated.sequence([
         Animated.delay(delay),
         Animated.timing(pulse, {
@@ -64,8 +63,8 @@ function Star({
         }),
       ])
     );
-    anim.start();
-    return () => anim.stop();
+    loop.start();
+    return () => loop.stop();
   }, [delay, duration, pulse]);
 
   const opacity = pulse.interpolate({
@@ -75,7 +74,7 @@ function Star({
 
   const scale = pulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.85, 1.25],
+    outputRange: [0.82, 1.22],
   });
 
   return (
@@ -93,13 +92,103 @@ function Star({
           opacity,
           transform: [{ scale }],
         },
+        glow && styles.starGlow,
       ]}
     />
   );
 }
 
-// Искра / уголёк, летящая возле солнца
-function EmberParticle({
+// ============================================================
+// 2. ПАДАЮЩАЯ ЗВЕЗДА / МЕТЕОР НА ФОНЕ
+// ============================================================
+function ShootingStar({
+  startX,
+  startY,
+  travelX,
+  travelY,
+  delay,
+  duration,
+  angle,
+  length,
+}: {
+  startX: number;
+  startY: number;
+  travelX: number;
+  travelY: number;
+  delay: number;
+  duration: number;
+  angle: string;
+  length: number;
+}) {
+  const anim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(anim, {
+          toValue: 1,
+          duration,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: false,
+        }),
+        Animated.timing(anim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: false,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [anim, delay, duration]);
+
+  const translateX = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, travelX],
+  });
+
+  const translateY = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, travelY],
+  });
+
+  const opacity = anim.interpolate({
+    inputRange: [0, 0.15, 0.75, 1],
+    outputRange: [0, 0.75, 0.45, 0],
+  });
+
+  const scaleX = anim.interpolate({
+    inputRange: [0, 0.35, 1],
+    outputRange: [0.3, 1, 0.2],
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.shootingStar,
+        {
+          left: startX,
+          top: startY,
+          width: length,
+          opacity,
+          transform: [
+            { translateX },
+            { translateY },
+            { rotate: angle },
+            { scaleX },
+          ],
+        },
+      ]}
+    />
+  );
+}
+
+// ============================================================
+// 3. ЛЕТЯЩАЯ ИСКРА / УГОЛЁК ВОЗЛЕ СОЛНЦА
+// ============================================================
+function GoldenEmber({
   x,
   y,
   size,
@@ -107,6 +196,7 @@ function EmberParticle({
   duration,
   travelX,
   travelY,
+  color,
 }: {
   x: number;
   y: number;
@@ -115,6 +205,7 @@ function EmberParticle({
   duration: number;
   travelX: number;
   travelY: number;
+  color: string;
 }) {
   const anim = useRef(new Animated.Value(0)).current;
 
@@ -150,13 +241,13 @@ function EmberParticle({
   });
 
   const opacity = anim.interpolate({
-    inputRange: [0, 0.25, 0.75, 1],
-    outputRange: [0, 0.85, 0.55, 0],
+    inputRange: [0, 0.2, 0.72, 1],
+    outputRange: [0, 0.9, 0.55, 0],
   });
 
   const scale = anim.interpolate({
-    inputRange: [0, 0.4, 1],
-    outputRange: [0.4, 1.1, 0.3],
+    inputRange: [0, 0.35, 1],
+    outputRange: [0.35, 1.15, 0.25],
   });
 
   return (
@@ -170,6 +261,7 @@ function EmberParticle({
           width: size,
           height: size,
           borderRadius: size / 2,
+          backgroundColor: color,
           opacity,
           transform: [{ translateX }, { translateY }, { scale }],
         },
@@ -178,25 +270,31 @@ function EmberParticle({
   );
 }
 
-// Вращающееся кольцо лучей в правом верхнем углу
-function RayRing({
+// ============================================================
+// 4. КОЛЬЦО ЛУЧЕЙ (НАСТРАИВАЕМОЕ)
+// ============================================================
+function SolarRayRing({
   count,
-  baseLength,
-  alternateLength,
-  thickness,
-  colorPrimary,
-  colorSecondary,
+  longLength,
+  shortLength,
+  longThickness,
+  shortThickness,
+  colorLong,
+  colorShort,
   rotation,
   radiusOffset,
+  opacity,
 }: {
   count: number;
-  baseLength: number;
-  alternateLength: number;
-  thickness: number;
-  colorPrimary: string;
-  colorSecondary: string;
+  longLength: number;
+  shortLength: number;
+  longThickness: number;
+  shortThickness: number;
+  colorLong: string;
+  colorShort: string;
   rotation: Animated.AnimatedInterpolation<string>;
   radiusOffset: number;
+  opacity: number;
 }) {
   const rays = useMemo(() => Array.from({ length: count }), [count]);
 
@@ -206,16 +304,17 @@ function RayRing({
       style={[
         styles.rayRing,
         {
+          opacity,
           transform: [{ rotate: rotation }],
         },
       ]}
     >
       {rays.map((_, index) => {
-        const isEven = index % 2 === 0;
+        const isLong = index % 2 === 0;
         const angle = index * (360 / count);
-        const height = isEven ? baseLength : alternateLength;
-        const backgroundColor = isEven ? colorPrimary : colorSecondary;
-        const width = isEven ? thickness : Math.max(2, thickness - 1.5);
+        const height = isLong ? longLength : shortLength;
+        const width = isLong ? longThickness : shortThickness;
+        const backgroundColor = isLong ? colorLong : colorShort;
 
         return (
           <View
@@ -241,158 +340,447 @@ function RayRing({
 }
 
 // ============================================================
-// ОСНОВНОЙ КОМПОНЕНТ ЗАСТАВКИ
+// 5. ОРБИТАЛЬНЫЕ ТОЧКИ ВОКРУГ СОЛНЦА
+// ============================================================
+function OrbitalDot({
+  radius,
+  dotSize,
+  delay,
+  duration,
+  color,
+  reverse,
+}: {
+  radius: number;
+  dotSize: number;
+  delay: number;
+  duration: number;
+  color: string;
+  reverse?: boolean;
+}) {
+  const spin = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(spin, {
+          toValue: 1,
+          duration,
+          easing: Easing.linear,
+          useNativeDriver: false,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [delay, duration, spin]);
+
+  const rotate = spin.interpolate({
+    inputRange: [0, 1],
+    outputRange: reverse ? ['360deg', '0deg'] : ['0deg', '360deg'],
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.orbitalWrap,
+        {
+          width: radius * 2,
+          height: radius * 2,
+          marginLeft: -radius,
+          marginTop: -radius,
+          transform: [{ rotate }],
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.orbitalDot,
+          {
+            width: dotSize,
+            height: dotSize,
+            borderRadius: dotSize / 2,
+            backgroundColor: color,
+            top: 0,
+            left: radius - dotSize / 2,
+          },
+        ]}
+      />
+    </Animated.View>
+  );
+}
+
+// ============================================================
+// 6. МЯГКОЕ ОБЛАКО ТУМАННОСТИ НА ФОНЕ
+// ============================================================
+function NebulaCloud({
+  x,
+  y,
+  size,
+  color,
+  delay,
+  duration,
+  maxOpacity,
+}: {
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  delay: number;
+  duration: number;
+  maxOpacity: number;
+}) {
+  const breathe = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(delay),
+        Animated.timing(breathe, {
+          toValue: 1,
+          duration,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+        Animated.timing(breathe, {
+          toValue: 0,
+          duration,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: false,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [breathe, delay, duration]);
+
+  const opacity = breathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.25, maxOpacity],
+  });
+
+  const scale = breathe.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.94, 1.08],
+  });
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.nebula,
+        {
+          left: x,
+          top: y,
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: color,
+          opacity,
+          transform: [{ scale }],
+        },
+      ]}
+    />
+  );
+}
+
+// ============================================================
+// 7. ГЛАВНЫЙ КОМПОНЕНТ ЗАСТАВКИ
 // ============================================================
 export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
   const { width, height } = useWindowDimensions();
 
-  // --- Состояния этапов ---
-  const [raysActive, setRaysActive] = useState(false);
-  const [centerVisible, setCenterVisible] = useState(false);
-  const [canSkip, setCanSkip] = useState(false);
-  const [statusText, setStatusText] = useState('Запуск студии...');
+  // --- Фазы ---
+  const [raysVisible, setRaysVisible] = useState(false);
+  const [titleVisible, setTitleVisible] = useState(false);
 
-  // --- Значения анимаций ---
-  const containerOpacity = useRef(new Animated.Value(1)).current;
-  const bgGlowOpacity = useRef(new Animated.Value(0)).current;
+  // --- Контейнер ---
+  const screenOpacity = useRef(new Animated.Value(1)).current;
 
-  // Позиция солнца
-  const sunX = useRef(new Animated.Value(24)).current;
-  const sunY = useRef(new Animated.Value(height - 140)).current;
-  const sunScale = useRef(new Animated.Value(0.65)).current;
+  // --- Солнце ---
+  const sunX = useRef(new Animated.Value(26)).current;
+  const sunY = useRef(new Animated.Value(height - 130)).current;
+  const sunScale = useRef(new Animated.Value(0.72)).current;
   const sunStretchX = useRef(new Animated.Value(1)).current;
   const sunStretchY = useRef(new Animated.Value(1)).current;
-  const sunIntroOpacity = useRef(new Animated.Value(0)).current;
+  const sunOpacity = useRef(new Animated.Value(0)).current;
 
-  // Вращение лучей и пульсация свечения
-  const rayRotatePrimary = useRef(new Animated.Value(0)).current;
-  const rayRotateSecondary = useRef(new Animated.Value(0)).current;
+  // --- Лучи и свечение ---
+  const raysOpacity = useRef(new Animated.Value(0)).current;
+  const ringRotatePrimary = useRef(new Animated.Value(0)).current;
+  const ringRotateSecondary = useRef(new Animated.Value(0)).current;
+  const ringRotateTertiary = useRef(new Animated.Value(0)).current;
   const haloPulse = useRef(new Animated.Value(0)).current;
   const coronaPulse = useRef(new Animated.Value(0)).current;
 
-  // Появление центрального логотипа
-  const logoOpacity = useRef(new Animated.Value(0)).current;
-  const logoTranslateY = useRef(new Animated.Value(28)).current;
-  const logoScale = useRef(new Animated.Value(0.92)).current;
-  const lineWidthAnim = useRef(new Animated.Value(0)).current;
+  // --- Заголовок и полоска ---
+  const titleOpacity = useRef(new Animated.Value(0)).current;
+  const titleTranslateY = useRef(new Animated.Value(18)).current;
+  const titleScale = useRef(new Animated.Value(0.96)).current;
+  const dividerScaleX = useRef(new Animated.Value(0)).current;
+  const progressFill = useRef(new Animated.Value(0.12)).current;
+  const progressShine = useRef(new Animated.Value(0)).current;
 
-  // Полоска загрузки
-  const progressSlide = useRef(new Animated.Value(0)).current;
-  const progressFill = useRef(new Animated.Value(0.15)).current;
-  const dotsPulse = useRef(new Animated.Value(0)).current;
-
-  // Таймеры
-  const skipTimerRef = useRef<any>(null);
-  const isMountedRef = useRef(true);
+  // --- Служебные флаги ---
+  const mountedRef = useRef(true);
+  const startedRef = useRef(false);
   const finishedRef = useRef(false);
+  const startTimestampRef = useRef(Date.now());
+  const timersRef = useRef<any[]>([]);
 
-  // --- Звёзды (детерминированные, чтобы не дёргались при ререндере) ---
+  // ============================================================
+  // ЗВЁЗДЫ (3 слоя: дальние, средние, яркие золотые)
+  // ============================================================
   const stars = useMemo(() => {
-    const items = [];
-    const total = 26;
-    for (let i = 0; i < total; i++) {
-      // Псевдослучайные, но стабильные координаты
-      const nx = ((i * 37 + 13) % 100) / 100;
-      const ny = ((i * 53 + 29) % 100) / 100;
-      const size = 2 + (i % 3);
-      const duration = 1500 + (i % 5) * 420;
-      const delay = (i % 6) * 260;
-      const minOpacity = 0.18 + (i % 3) * 0.08;
-      const maxOpacity = 0.55 + (i % 4) * 0.1;
-      const color =
-        i % 4 === 0
-          ? '#FFE08A'
-          : i % 4 === 1
-          ? '#BAE6FD'
-          : i % 4 === 2
-          ? '#FFFFFF'
-          : '#FFB703';
+    const list: Array<{
+      id: number;
+      x: number;
+      y: number;
+      size: number;
+      delay: number;
+      duration: number;
+      minOpacity: number;
+      maxOpacity: number;
+      color: string;
+      glow: boolean;
+    }> = [];
 
-      items.push({
+    const total = 46;
+
+    for (let i = 0; i < total; i++) {
+      // Стабильные координаты без Math.random, чтобы не дёргались при ререндере
+      const nx = ((i * 41 + 17) % 100) / 100;
+      const ny = ((i * 59 + 23) % 100) / 100;
+
+      const layer = i % 3; // 0 - далёкие, 1 - средние, 2 - яркие
+
+      const size = layer === 0 ? 2 : layer === 1 ? 3 : 4;
+      const duration = layer === 0 ? 2400 : layer === 1 ? 1900 : 1450;
+      const delay = (i % 7) * 320;
+      const minOpacity = layer === 0 ? 0.16 : layer === 1 ? 0.28 : 0.38;
+      const maxOpacity = layer === 0 ? 0.42 : layer === 1 ? 0.65 : 0.92;
+
+      const color =
+        layer === 2
+          ? i % 2 === 0
+            ? '#FFE08A'
+            : '#FFB703'
+          : i % 4 === 0
+          ? '#BAE6FD'
+          : '#FFFFFF';
+
+      list.push({
         id: i,
         x: nx * width,
         y: ny * height,
         size,
-        duration,
         delay,
+        duration,
         minOpacity,
         maxOpacity,
         color,
+        glow: layer === 2,
       });
     }
-    return items;
+
+    return list;
   }, [width, height]);
 
-  // --- Искры возле финального солнца ---
-  const embers = useMemo(() => {
+  // ============================================================
+  // ПАДАЮЩИЕ МЕТЕОРЫ
+  // ============================================================
+  const shootingStars = useMemo(() => {
     return [
-      { id: 1, x: width - 70, y: 20, size: 5, delay: 0, duration: 2100, tx: -45, ty: 95 },
-      { id: 2, x: width - 40, y: 45, size: 4, delay: 400, duration: 2400, tx: -75, ty: 130 },
-      { id: 3, x: width - 95, y: 15, size: 6, delay: 750, duration: 1900, tx: -30, ty: 140 },
-      { id: 4, x: width - 25, y: 75, size: 4, delay: 1050, duration: 2300, tx: -85, ty: 85 },
-      { id: 5, x: width - 110, y: 55, size: 3, delay: 1350, duration: 2600, tx: -55, ty: 165 },
-      { id: 6, x: width - 55, y: 10, size: 5, delay: 1650, duration: 2050, tx: -65, ty: 110 },
+      {
+        id: 1,
+        startX: width * 0.08,
+        startY: height * 0.14,
+        travelX: width * 0.42,
+        travelY: height * 0.22,
+        delay: 500,
+        duration: 3200,
+        angle: '24deg',
+        length: 82,
+      },
+      {
+        id: 2,
+        startX: width * 0.62,
+        startY: height * 0.06,
+        travelX: width * 0.22,
+        travelY: height * 0.18,
+        delay: 2600,
+        duration: 3600,
+        angle: '32deg',
+        length: 64,
+      },
+      {
+        id: 3,
+        startX: width * 0.18,
+        startY: height * 0.36,
+        travelX: width * 0.36,
+        travelY: height * 0.18,
+        delay: 4600,
+        duration: 3800,
+        angle: '20deg',
+        length: 56,
+      },
+    ];
+  }, [width, height]);
+
+  // ============================================================
+  // ИСКРЫ ВОЗЛЕ ФИНАЛЬНОГО СОЛНЦА В ПРАВОМ ВЕРХНЕМ УГЛУ
+  // ============================================================
+  const embers = useMemo(() => {
+    const baseX = width - 40;
+    const baseY = -10;
+
+    return [
+      {
+        id: 1,
+        x: baseX - 30,
+        y: baseY + 38,
+        size: 5,
+        delay: 0,
+        duration: 2600,
+        travelX: -62,
+        travelY: 128,
+        color: '#FFD166',
+      },
+      {
+        id: 2,
+        x: baseX - 72,
+        y: baseY + 18,
+        size: 4,
+        delay: 420,
+        duration: 2900,
+        travelX: -44,
+        travelY: 168,
+        color: '#FFB703',
+      },
+      {
+        id: 3,
+        x: baseX - 12,
+        y: baseY + 74,
+        size: 6,
+        delay: 780,
+        duration: 2400,
+        travelX: -86,
+        travelY: 112,
+        color: '#FB923C',
+      },
+      {
+        id: 4,
+        x: baseX - 96,
+        y: baseY + 52,
+        size: 3,
+        delay: 1120,
+        duration: 3100,
+        travelX: -58,
+        travelY: 192,
+        color: '#FFE08A',
+      },
+      {
+        id: 5,
+        x: baseX - 48,
+        y: baseY + 96,
+        size: 5,
+        delay: 1460,
+        duration: 2700,
+        travelX: -108,
+        travelY: 144,
+        color: '#FFD166',
+      },
+      {
+        id: 6,
+        x: baseX - 18,
+        y: baseY + 24,
+        size: 4,
+        delay: 1820,
+        duration: 2850,
+        travelX: -38,
+        travelY: 96,
+        color: '#FFB703',
+      },
+      {
+        id: 7,
+        x: baseX - 84,
+        y: baseY + 86,
+        size: 4,
+        delay: 2180,
+        duration: 3050,
+        travelX: -72,
+        travelY: 176,
+        color: '#FB923C',
+      },
+      {
+        id: 8,
+        x: baseX - 56,
+        y: baseY + 64,
+        size: 3,
+        delay: 2540,
+        duration: 2500,
+        travelX: -50,
+        travelY: 136,
+        color: '#FFE08A',
+      },
     ];
   }, [width]);
 
-  // --- Функция плавного завершения и закрытия заставки ---
+  // ============================================================
+  // ЗАВЕРШЕНИЕ ЗАСТАВКИ
+  // ============================================================
   function finishSplash() {
     if (finishedRef.current) return;
     finishedRef.current = true;
 
-    Animated.timing(containerOpacity, {
+    Animated.timing(screenOpacity, {
       toValue: 0,
-      duration: 520,
+      duration: 560,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start(() => {
-      if (isMountedRef.current) {
+      if (mountedRef.current) {
         onComplete();
       }
     });
   }
 
-  // --- Основной сценарий анимации ---
+  // ============================================================
+  // ГЛАВНЫЙ СЦЕНАРИЙ АНИМАЦИИ
+  // ============================================================
   useEffect(() => {
-    isMountedRef.current = true;
-    finishedRef.current = false;
+    mountedRef.current = true;
+    startTimestampRef.current = Date.now();
 
-    const left = 24;
-    const right = Math.max(left + 60, width - 96);
-    const top = 78;
-    const bottom = Math.max(top + 60, height - 150);
+    if (startedRef.current) return;
+    startedRef.current = true;
 
-    // Появление солнца
-    Animated.timing(sunIntroOpacity, {
+    const size = 84;
+    const leftX = 26;
+    const rightX = Math.max(leftX + 80, width - size - 26);
+    const topY = 78;
+    const bottomY = Math.max(topY + 80, height - size - 140);
+
+    // 1. Плавное появление солнца
+    Animated.timing(sunOpacity, {
       toValue: 1,
-      duration: 480,
+      duration: 520,
       easing: Easing.out(Easing.quad),
       useNativeDriver: false,
     }).start();
 
-    Animated.timing(bgGlowOpacity, {
-      toValue: 1,
-      duration: 900,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: false,
-    }).start();
-
-    // Появление кнопки "Пропустить" через 1.4 сек
-    skipTimerRef.current = setTimeout(() => {
-      if (isMountedRef.current) setCanSkip(true);
-    }, 1400);
-
-    // Один плавный перелёт по дуге с лёгким растяжением
-    const glideArc = (
+    // Плавный перелёт с лёгким "дыханием" масштаба
+    const glideTo = (
       fromX: number,
       fromY: number,
       toX: number,
       toY: number,
       duration: number
     ) => {
-      const midX = (fromX + toX) / 2 + (toY > fromY ? 16 : -16);
-      const midY = (fromY + toY) / 2 - 22;
       const half = duration / 2;
+      const midX = (fromX + toX) / 2 + (toX > fromX ? -10 : 10);
+      const midY = (fromY + toY) / 2 + (toY < fromY ? -18 : 14);
 
       return Animated.parallel([
         Animated.sequence([
@@ -405,7 +793,7 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
           Animated.timing(sunX, {
             toValue: toX,
             duration: half,
-            easing: Easing.out(Easing.cubic),
+            easing: Easing.inOut(Easing.cubic),
             useNativeDriver: false,
           }),
         ]),
@@ -413,7 +801,7 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
           Animated.timing(sunY, {
             toValue: midY,
             duration: half,
-            easing: Easing.out(Easing.quad),
+            easing: Easing.inOut(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(sunY, {
@@ -423,43 +811,42 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
             useNativeDriver: false,
           }),
         ]),
-        // Лёгкое пружинистое изменение размера в полёте
         Animated.sequence([
           Animated.timing(sunStretchX, {
-            toValue: 1.12,
-            duration: half * 0.6,
+            toValue: 1.08,
+            duration: half * 0.65,
             easing: Easing.out(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(sunStretchX, {
-            toValue: 0.96,
-            duration: half * 0.8,
+            toValue: 0.98,
+            duration: half * 0.7,
             easing: Easing.inOut(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(sunStretchX, {
             toValue: 1,
-            duration: half * 0.6,
+            duration: half * 0.65,
             easing: Easing.out(Easing.quad),
             useNativeDriver: false,
           }),
         ]),
         Animated.sequence([
           Animated.timing(sunStretchY, {
-            toValue: 0.9,
-            duration: half * 0.6,
+            toValue: 0.94,
+            duration: half * 0.65,
             easing: Easing.out(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(sunStretchY, {
-            toValue: 1.08,
-            duration: half * 0.8,
+            toValue: 1.05,
+            duration: half * 0.7,
             easing: Easing.inOut(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(sunStretchY, {
             toValue: 1,
-            duration: half * 0.6,
+            duration: half * 0.65,
             easing: Easing.out(Easing.quad),
             useNativeDriver: false,
           }),
@@ -467,92 +854,103 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
       ]);
     };
 
-    const sequenceSteps: Animated.CompositeAnimation[] = [
-      // Стартуем чуть снизу и плавно въезжаем в нижний левый угол
+    // Медленный, спокойный, красивый полёт по 4 углам (по 1.65 сек на угол)
+    const pathAnimation = Animated.sequence([
+      // Появление в нижнем левом углу
       Animated.parallel([
         Animated.timing(sunX, {
-          toValue: left,
-          duration: 420,
+          toValue: leftX,
+          duration: 520,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: false,
         }),
         Animated.timing(sunY, {
-          toValue: bottom,
-          duration: 420,
+          toValue: bottomY,
+          duration: 520,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: false,
         }),
         Animated.timing(sunScale, {
           toValue: 1,
-          duration: 420,
-          easing: Easing.out(Easing.back(1.2)),
+          duration: 520,
+          easing: Easing.out(Easing.back(1.15)),
           useNativeDriver: false,
         }),
       ]),
 
-      // Пауза-вдох в нижнем левом углу
-      Animated.delay(180),
+      Animated.delay(220),
 
       // Нижний левый -> Верхний левый
-      glideArc(left, bottom, left, top, 820),
+      glideTo(leftX, bottomY, leftX, topY, 1650),
 
       // Верхний левый -> Верхний правый
-      glideArc(left, top, right, top, 800),
+      glideTo(leftX, topY, rightX, topY, 1650),
 
       // Верхний правый -> Нижний правый
-      glideArc(right, top, right, bottom, 820),
+      glideTo(rightX, topY, rightX, bottomY, 1650),
 
       // Нижний правый -> Нижний левый
-      glideArc(right, bottom, left, bottom, 800),
+      glideTo(rightX, bottomY, leftX, bottomY, 1650),
 
-      // Финальный плавный подъём в правый верхний угол (наполовину за экран)
+      // Финальный плавный подъём в правый верхний угол (наполовину прячется)
       Animated.parallel([
         Animated.timing(sunX, {
-          toValue: width - 44,
-          duration: 1150,
+          toValue: width - 38,
+          duration: 1700,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: false,
         }),
         Animated.timing(sunY, {
-          toValue: -30,
-          duration: 1150,
-          easing: Easing.out(Easing.cubic),
+          toValue: -36,
+          duration: 1700,
+          easing: Easing.inOut(Easing.cubic),
           useNativeDriver: false,
         }),
         Animated.timing(sunScale, {
-          toValue: 1.28,
-          duration: 1150,
-          easing: Easing.out(Easing.back(1.3)),
+          toValue: 1.22,
+          duration: 1700,
+          easing: Easing.out(Easing.back(1.2)),
           useNativeDriver: false,
         }),
       ]),
-    ];
+    ]);
 
-    const masterSequence = Animated.sequence(sequenceSteps);
+    pathAnimation.start(() => {
+      if (!mountedRef.current) return;
 
-    masterSequence.start(() => {
-      if (!isMountedRef.current) return;
+      // Включаем кольца лучей
+      setRaysVisible(true);
 
-      // Включаем лучи, искры и пульсацию
-      setRaysActive(true);
-      setCenterVisible(true);
-      setStatusText('Готовим эфир...');
+      Animated.timing(raysOpacity, {
+        toValue: 1,
+        duration: 900,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start();
 
-      // Вращение основного кольца лучей
+      // Медленное вращение 3 колец лучей
       Animated.loop(
-        Animated.timing(rayRotatePrimary, {
+        Animated.timing(ringRotatePrimary, {
           toValue: 1,
-          duration: 24000,
+          duration: 38000,
           easing: Easing.linear,
           useNativeDriver: false,
         })
       ).start();
 
-      // Вращение второго, более тонкого кольца в обратную сторону
       Animated.loop(
-        Animated.timing(rayRotateSecondary, {
+        Animated.timing(ringRotateSecondary, {
           toValue: -1,
-          duration: 36000,
+          duration: 54000,
+          easing: Easing.linear,
+          useNativeDriver: false,
+        })
+      ).start();
+
+      Animated.loop(
+        Animated.timing(ringRotateTertiary, {
+          toValue: 1,
+          duration: 72000,
           easing: Easing.linear,
           useNativeDriver: false,
         })
@@ -563,13 +961,13 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
         Animated.sequence([
           Animated.timing(haloPulse, {
             toValue: 1,
-            duration: 2200,
+            duration: 3200,
             easing: Easing.inOut(Easing.sin),
             useNativeDriver: false,
           }),
           Animated.timing(haloPulse, {
             toValue: 0,
-            duration: 2200,
+            duration: 3200,
             easing: Easing.inOut(Easing.sin),
             useNativeDriver: false,
           }),
@@ -581,212 +979,184 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
         Animated.sequence([
           Animated.timing(coronaPulse, {
             toValue: 1,
-            duration: 1500,
+            duration: 1900,
             easing: Easing.inOut(Easing.quad),
             useNativeDriver: false,
           }),
           Animated.timing(coronaPulse, {
             toValue: 0,
-            duration: 1500,
+            duration: 1900,
             easing: Easing.inOut(Easing.quad),
             useNativeDriver: false,
           }),
         ])
       ).start();
 
-      // Появление логотипа и подзаголовка
+      // Появление центрального названия
+      setTitleVisible(true);
+
       Animated.parallel([
-        Animated.timing(logoOpacity, {
-          toValue: 1,
-          duration: 700,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }),
-        Animated.timing(logoTranslateY, {
-          toValue: 0,
-          duration: 700,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }),
-        Animated.timing(logoScale, {
-          toValue: 1,
-          duration: 700,
-          easing: Easing.out(Easing.back(1.1)),
-          useNativeDriver: false,
-        }),
-        Animated.timing(lineWidthAnim, {
+        Animated.timing(titleOpacity, {
           toValue: 1,
           duration: 850,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+        Animated.timing(titleTranslateY, {
+          toValue: 0,
+          duration: 850,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: false,
+        }),
+        Animated.timing(titleScale, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.out(Easing.back(1.08)),
+          useNativeDriver: false,
+        }),
+        Animated.timing(dividerScaleX, {
+          toValue: 1,
+          duration: 950,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: false,
         }),
       ]).start();
     });
 
-    // Бесконечное скольжение блика по полоске загрузки
+    // Бесконечный блик по полоске загрузки
     Animated.loop(
-      Animated.timing(progressSlide, {
+      Animated.timing(progressShine, {
         toValue: 1,
-        duration: 1450,
+        duration: 2100,
         easing: Easing.inOut(Easing.quad),
         useNativeDriver: false,
       })
     ).start();
 
-    // Пульсация точек "Готовим эфир..."
-    Animated.loop(
-      Animated.sequence([
-        Animated.timing(dotsPulse, {
-          toValue: 1,
-          duration: 600,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: false,
-        }),
-        Animated.timing(dotsPulse, {
-          toValue: 0,
-          duration: 600,
-          easing: Easing.inOut(Easing.sin),
-          useNativeDriver: false,
-        }),
-      ])
-    ).start();
-
     return () => {
-      isMountedRef.current = false;
-      if (skipTimerRef.current) clearTimeout(skipTimerRef.current);
+      mountedRef.current = false;
+      timersRef.current.forEach((t) => clearTimeout(t));
+      timersRef.current = [];
     };
   }, [width, height]);
 
-  // --- Реакция на готовность сессии Supabase ---
+  // ============================================================
+  // ОЖИДАНИЕ ГОТОВНОСТИ SUPABASE
+  // ============================================================
   useEffect(() => {
-    // Даём заставке хотя бы ~2.6 сек, чтобы лучи и логотип успели красиво раскрыться
-    const minDisplayTime = 2600;
+    if (!isReady) return;
+    if (finishedRef.current) return;
 
-    const startTime = Date.now();
+    const minDisplayMs = 6400; // даём красиво пройти всему пути солнца и раскрытию лучей
+    const elapsed = Date.now() - startTimestampRef.current;
+    const wait = Math.max(0, minDisplayMs - elapsed);
 
-    function tryFinish() {
-      if (finishedRef.current) return;
-      const elapsed = Date.now() - startTime;
+    const timer = setTimeout(() => {
+      if (!mountedRef.current || finishedRef.current) return;
 
-      if (elapsed < minDisplayTime) {
-        const wait = minDisplayTime - elapsed;
-        setTimeout(() => {
-          if (!isMountedRef.current || finishedRef.current) return;
-          setStatusText('Добро пожаловать!');
-          Animated.timing(progressFill, {
-            toValue: 1,
-            duration: 380,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: false,
-          }).start(() => {
-            setTimeout(finishSplash, 320);
-          });
-        }, wait);
-      } else {
-        setStatusText('Добро пожаловать!');
-        Animated.timing(progressFill, {
-          toValue: 1,
-          duration: 380,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
-        }).start(() => {
-          setTimeout(finishSplash, 320);
-        });
-      }
-    }
+      Animated.timing(progressFill, {
+        toValue: 1,
+        duration: 550,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start(() => {
+        const endTimer = setTimeout(() => {
+          if (mountedRef.current) finishSplash();
+        }, 420);
+        timersRef.current.push(endTimer);
+      });
+    }, wait);
 
-    if (isReady) {
-      tryFinish();
-    }
+    timersRef.current.push(timer);
+    return () => clearTimeout(timer);
   }, [isReady]);
 
-  // --- Интерполяции ---
-  const rayPrimaryRotate = rayRotatePrimary.interpolate({
+  // ============================================================
+  // ИНТЕРПОЛЯЦИИ
+  // ============================================================
+  const primaryRotate = ringRotatePrimary.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
 
-  const raySecondaryRotate = rayRotateSecondary.interpolate({
+  const secondaryRotate = ringRotateSecondary.interpolate({
     inputRange: [-1, 0],
     outputRange: ['-360deg', '0deg'],
   });
 
+  const tertiaryRotate = ringRotateTertiary.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '360deg'],
+  });
+
   const haloScale = haloPulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.92, 1.16],
+    outputRange: [0.94, 1.14],
   });
 
   const haloOpacity = haloPulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.24, 0.48],
+    outputRange: [0.22, 0.42],
   });
 
   const coronaScale = coronaPulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.94, 1.08],
+    outputRange: [0.95, 1.07],
   });
 
   const coronaOpacity = coronaPulse.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.35, 0.7],
+    outputRange: [0.36, 0.68],
   });
 
-  const lineScaleX = lineWidthAnim.interpolate({
+  const dividerInterpolate = dividerScaleX.interpolate({
     inputRange: [0, 1],
-    outputRange: [0.1, 1],
+    outputRange: [0.12, 1],
   });
 
-  const slideTranslateX = progressSlide.interpolate({
+  const shineTranslateX = progressShine.interpolate({
     inputRange: [0, 1],
-    outputRange: [-140, 260],
+    outputRange: [-160, 300],
   });
-
-  const dotsOpacity1 = dotsPulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.3, 1],
-  });
-
-  const dotsOpacity2 = dotsPulse.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0.3],
-  });
-
-  const centerTranslateY = logoTranslateY;
 
   return (
-    <Animated.View
-      style={[
-        styles.container,
-        {
-          opacity: containerOpacity,
-        },
-      ]}
-    >
-      {/* Глубокий космический фон с двумя мягкими пятнами */}
+    <Animated.View style={[styles.container, { opacity: screenOpacity }]}>
+      {/* Глубокий тёмный фон */}
       <View style={styles.bgBase} />
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.bgGlowTopRight,
-          {
-            opacity: bgGlowOpacity,
-          },
-        ]}
+
+      {/* Мягкие космические туманности */}
+      <NebulaCloud
+        x={-120}
+        y={-110}
+        size={420}
+        color="rgba(255, 183, 3, 0.075)"
+        delay={0}
+        duration={5200}
+        maxOpacity={0.16}
       />
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.bgGlowBottomLeft,
-          {
-            opacity: bgGlowOpacity,
-          },
-        ]}
+      <NebulaCloud
+        x={width - 300}
+        y={height * 0.42}
+        size={380}
+        color="rgba(56, 189, 248, 0.055)"
+        delay={900}
+        duration={6000}
+        maxOpacity={0.14}
+      />
+      <NebulaCloud
+        x={width * 0.28}
+        y={height - 320}
+        size={360}
+        color="rgba(251, 146, 60, 0.06)"
+        delay={1600}
+        duration={5600}
+        maxOpacity={0.14}
       />
 
       {/* Звёздное небо */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         {stars.map((st) => (
-          <Star
+          <TwinkleStar
             key={st.id}
             x={st.x}
             y={st.y}
@@ -796,16 +1166,34 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
             minOpacity={st.minOpacity}
             maxOpacity={st.maxOpacity}
             color={st.color}
+            glow={st.glow}
+          />
+        ))}
+      </View>
+
+      {/* Падающие метеоры */}
+      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        {shootingStars.map((ss) => (
+          <ShootingStar
+            key={ss.id}
+            startX={ss.startX}
+            startY={ss.startY}
+            travelX={ss.travelX}
+            travelY={ss.travelY}
+            delay={ss.delay}
+            duration={ss.duration}
+            angle={ss.angle}
+            length={ss.length}
           />
         ))}
       </View>
 
       {/* Большое пульсирующее свечение в правом верхнем углу */}
-      {raysActive && (
+      {raysVisible && (
         <Animated.View
           pointerEvents="none"
           style={[
-            styles.haloOrb,
+            styles.topRightHalo,
             {
               opacity: haloOpacity,
               transform: [{ scale: haloScale }],
@@ -814,59 +1202,85 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
         />
       )}
 
-      {/* Основное кольцо лучей */}
-      {raysActive && (
-        <RayRing
-          count={24}
-          baseLength={148}
-          alternateLength={96}
-          thickness={5}
-          colorPrimary="rgba(255, 183, 3, 0.22)"
-          colorSecondary="rgba(251, 146, 60, 0.16)"
-          rotation={rayPrimaryRotate}
-          radiusOffset={78}
-        />
+      {/* 3 кольца вращающихся лучей */}
+      {raysVisible && (
+        <>
+          <SolarRayRing
+            count={28}
+            longLength={168}
+            shortLength={104}
+            longThickness={5}
+            shortThickness={3}
+            colorLong="rgba(255, 183, 3, 0.24)"
+            colorShort="rgba(251, 146, 60, 0.16)"
+            rotation={primaryRotate}
+            radiusOffset={82}
+            opacity={raysOpacity as any}
+          />
+
+          <SolarRayRing
+            count={18}
+            longLength={134}
+            shortLength={82}
+            longThickness={3.5}
+            shortThickness={2.5}
+            colorLong="rgba(255, 224, 138, 0.18)"
+            colorShort="rgba(255, 183, 3, 0.12)"
+            rotation={secondaryRotate}
+            radiusOffset={66}
+            opacity={raysOpacity as any}
+          />
+
+          <SolarRayRing
+            count={10}
+            longLength={210}
+            shortLength={150}
+            longThickness={7}
+            shortThickness={4}
+            colorLong="rgba(251, 146, 60, 0.08)"
+            colorShort="rgba(255, 209, 102, 0.06)"
+            rotation={tertiaryRotate}
+            radiusOffset={88}
+            opacity={raysOpacity as any}
+          />
+        </>
       )}
 
-      {/* Второе тонкое кольцо лучей (контр-вращение) */}
-      {raysActive && (
-        <RayRing
-          count={16}
-          baseLength={118}
-          alternateLength={74}
-          thickness={3}
-          colorPrimary="rgba(255, 224, 138, 0.16)"
-          colorSecondary="rgba(255, 183, 3, 0.12)"
-          rotation={raySecondaryRotate}
-          radiusOffset={64}
-        />
+      {/* Орбитальные искорки вокруг солнца */}
+      {raysVisible && (
+        <View pointerEvents="none" style={styles.orbitalRoot}>
+          <OrbitalDot radius={96} dotSize={5} delay={200} duration={14000} color="#FFE08A" />
+          <OrbitalDot radius={126} dotSize={4} delay={700} duration={18500} color="#FB923C" reverse />
+          <OrbitalDot radius={154} dotSize={3} delay={1200} duration={23000} color="#FFD166" />
+        </View>
       )}
 
-      {/* Летящие искры / угольки */}
-      {raysActive && (
+      {/* Летящие золотые искры */}
+      {raysVisible && (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {embers.map((em) => (
-            <EmberParticle
+            <GoldenEmber
               key={em.id}
               x={em.x}
               y={em.y}
               size={em.size}
               delay={em.delay}
               duration={em.duration}
-              travelX={em.tx}
-              travelY={em.ty}
+              travelX={em.travelX}
+              travelY={em.travelY}
+              color={em.color}
             />
           ))}
         </View>
       )}
 
-      {/* Само многослойное золотое солнце */}
+      {/* Многослойное золотое солнце */}
       <Animated.View
         pointerEvents="none"
         style={[
           styles.sunWrap,
           {
-            opacity: sunIntroOpacity,
+            opacity: sunOpacity,
             transform: [
               { translateX: sunX },
               { translateY: sunY },
@@ -877,8 +1291,12 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
           },
         ]}
       >
+        {/* Внешний мягкий ореол */}
         <View style={styles.sunAuraOuter} />
         <View style={styles.sunAuraMiddle} />
+        <View style={styles.sunAuraInner} />
+
+        {/* Пульсирующая корона */}
         <Animated.View
           style={[
             styles.sunCoronaRing,
@@ -888,119 +1306,66 @@ export default function SplashIntro({ isReady, onComplete }: SplashIntroProps) {
             },
           ]}
         />
+
+        {/* Основные слои солнца */}
         <View style={styles.sunOuter}>
           <View style={styles.sunMiddle}>
             <View style={styles.sunInner}>
               <View style={styles.sunCore} />
-              {/* Блик сверху-слева для объёма */}
               <View style={styles.sunSpecular} />
             </View>
           </View>
         </View>
       </Animated.View>
 
-      {/* Центральный блок: логотип, подпись, полоска загрузки */}
-      {centerVisible && (
-        <View pointerEvents="box-none" style={styles.centerOverlay}>
+      {/* Чистое название по центру — без лишних надписей */}
+      {titleVisible && (
+        <View pointerEvents="none" style={styles.centerOverlay}>
           <Animated.View
             style={[
               styles.centerContent,
               {
-                opacity: logoOpacity,
+                opacity: titleOpacity,
                 transform: [
-                  { translateY: centerTranslateY },
-                  { scale: logoScale },
+                  { translateY: titleTranslateY },
+                  { scale: titleScale },
                 ],
               },
             ]}
           >
-            <View style={styles.brandBadge}>
-              <View style={styles.brandDot} />
-              <Text style={styles.brandBadgeText}>PULSEBOX STUDIO</Text>
-            </View>
-
-            <View style={styles.titleRow}>
-              <Text style={styles.clapperEmoji}>🎬</Text>
-              <Text style={styles.brandTitle}>PulseBox</Text>
-            </View>
+            <Text style={styles.titleText}>🎬 PulseBox</Text>
 
             <Animated.View
               style={[
                 styles.goldDivider,
                 {
-                  transform: [{ scaleX: lineScaleX }],
+                  transform: [{ scaleX: dividerInterpolate }],
                 },
               ]}
             />
 
-            <Text style={styles.brandSubtitle}>Твой личный видео-эфир</Text>
-
-            <View style={styles.featureChipsRow}>
-              <View style={styles.featureChip}>
-                <Text style={styles.featureChipText}>▶ Эфиры по расписанию</Text>
-              </View>
-              <View style={styles.featureChip}>
-                <Text style={styles.featureChipText}>⏸ Пауза с места</Text>
-              </View>
-            </View>
-
-            {/* Статус загрузки + полоска прогресса */}
-            <View style={styles.loaderBox}>
-              <View style={styles.loaderTextRow}>
-                <Text style={styles.loaderText}>{statusText}</Text>
-                <View style={styles.dotsRow}>
-                  <Animated.View
-                    style={[styles.loaderDot, { opacity: dotsOpacity1 }]}
-                  />
-                  <Animated.View
-                    style={[styles.loaderDot, { opacity: dotsOpacity2 }]}
-                  />
-                  <Animated.View
-                    style={[styles.loaderDot, { opacity: dotsOpacity1 }]}
-                  />
-                </View>
-              </View>
-
-              <View style={styles.progressTrack}>
-                <Animated.View
-                  style={[
-                    styles.progressFill,
-                    {
-                      transform: [{ scaleX: progressFill }],
-                    },
-                  ]}
-                />
-                <Animated.View
-                  style={[
-                    styles.progressShine,
-                    {
-                      transform: [{ translateX: slideTranslateX }],
-                    },
-                  ]}
-                />
-              </View>
+            {/* Тонкая энергетическая полоска загрузки без текста */}
+            <View style={styles.progressTrack}>
+              <Animated.View
+                style={[
+                  styles.progressFill,
+                  {
+                    transform: [{ scaleX: progressFill }],
+                  },
+                ]}
+              />
+              <Animated.View
+                style={[
+                  styles.progressShine,
+                  {
+                    transform: [{ translateX: shineTranslateX }],
+                  },
+                ]}
+              />
             </View>
           </Animated.View>
         </View>
       )}
-
-      {/* Кнопка "Пропустить" */}
-      {canSkip && (
-        <TouchableOpacity
-          style={styles.skipButton}
-          activeOpacity={0.75}
-          onPress={finishSplash}
-        >
-          <Text style={styles.skipButtonText}>Пропустить →</Text>
-        </TouchableOpacity>
-      )}
-
-      {/* Низняя декоративная подпись */}
-      <View pointerEvents="none" style={styles.footerNote}>
-        <Text style={styles.footerNoteText}>
-          Сделано для личных трансляций • PulseBox
-        </Text>
-      </View>
     </Animated.View>
   );
 }
@@ -1013,8 +1378,6 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#070A12',
     overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
     zIndex: 50,
   },
 
@@ -1023,62 +1386,134 @@ const styles = StyleSheet.create({
     backgroundColor: '#070A12',
   },
 
-  bgGlowTopRight: {
+  nebula: {
     position: 'absolute',
-    top: -180,
-    right: -180,
-    width: 460,
-    height: 460,
-    borderRadius: 230,
-    backgroundColor: 'rgba(255, 183, 3, 0.08)',
   },
 
-  bgGlowBottomLeft: {
-    position: 'absolute',
-    bottom: -200,
-    left: -180,
-    width: 420,
-    height: 420,
-    borderRadius: 210,
-    backgroundColor: 'rgba(56, 189, 248, 0.06)',
-  },
-
+  // --- Звёзды ---
   star: {
     position: 'absolute',
+  },
+
+  starGlow: {
+    shadowColor: '#FFD166',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+
+  // --- Метеоры ---
+  shootingStar: {
+    position: 'absolute',
+    height: 2,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 240, 190, 0.85)',
+    shadowColor: '#FFE08A',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 6,
+  },
+
+  // --- Искры ---
+  ember: {
+    position: 'absolute',
+    shadowColor: '#FFB703',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 10,
+    elevation: 8,
+  },
+
+  // --- Лучи ---
+  topRightHalo: {
+    position: 'absolute',
+    top: -130,
+    right: -130,
+    width: 320,
+    height: 320,
+    borderRadius: 160,
+    backgroundColor: 'rgba(251, 146, 60, 0.26)',
+  },
+
+  rayRing: {
+    position: 'absolute',
+    top: -190,
+    right: -190,
+    width: 460,
+    height: 460,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  rayItem: {
+    position: 'absolute',
+  },
+
+  // --- Орбитальные точки ---
+  orbitalRoot: {
+    position: 'absolute',
+    top: -60,
+    right: -60,
+    width: 140,
+    height: 140,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  orbitalWrap: {
+    position: 'absolute',
+  },
+
+  orbitalDot: {
+    position: 'absolute',
+    shadowColor: '#FFB703',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.95,
+    shadowRadius: 8,
+    elevation: 6,
   },
 
   // --- Солнце ---
   sunWrap: {
     position: 'absolute',
-    width: 86,
-    height: 86,
-    alignItems: 'center',
-    justifyContent: 'center',
     top: 0,
     left: 0,
+    width: 84,
+    height: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 
   sunAuraOuter: {
     position: 'absolute',
-    width: 172,
-    height: 172,
-    borderRadius: 86,
-    backgroundColor: 'rgba(251, 146, 60, 0.10)',
+    width: 196,
+    height: 196,
+    borderRadius: 98,
+    backgroundColor: 'rgba(251, 146, 60, 0.08)',
   },
 
   sunAuraMiddle: {
     position: 'absolute',
-    width: 128,
-    height: 128,
-    borderRadius: 64,
-    backgroundColor: 'rgba(255, 183, 3, 0.18)',
+    width: 148,
+    height: 148,
+    borderRadius: 74,
+    backgroundColor: 'rgba(255, 183, 3, 0.14)',
+  },
+
+  sunAuraInner: {
+    position: 'absolute',
+    width: 108,
+    height: 108,
+    borderRadius: 54,
+    backgroundColor: 'rgba(255, 209, 102, 0.22)',
   },
 
   sunCoronaRing: {
     position: 'absolute',
-    width: 96,
-    height: 96,
-    borderRadius: 48,
+    width: 98,
+    height: 98,
+    borderRadius: 49,
     borderWidth: 3,
     borderColor: 'rgba(255, 209, 102, 0.55)',
     backgroundColor: 'rgba(255, 183, 3, 0.10)',
@@ -1108,68 +1543,32 @@ const styles = StyleSheet.create({
   },
 
   sunInner: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#FFD166',
     alignItems: 'center',
     justifyContent: 'center',
   },
 
   sunCore: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: '#FFF3B0',
   },
 
   sunSpecular: {
     position: 'absolute',
-    top: 5,
-    left: 7,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    top: 4,
+    left: 6,
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
   },
 
-  // --- Лучи ---
-  haloOrb: {
-    position: 'absolute',
-    top: -110,
-    right: -110,
-    width: 280,
-    height: 280,
-    borderRadius: 140,
-    backgroundColor: 'rgba(251, 146, 60, 0.28)',
-  },
-
-  rayRing: {
-    position: 'absolute',
-    top: -170,
-    right: -170,
-    width: 400,
-    height: 400,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  rayItem: {
-    position: 'absolute',
-  },
-
-  // --- Искры ---
-  ember: {
-    position: 'absolute',
-    backgroundColor: '#FFD166',
-    shadowColor: '#FFB703',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-
-  // --- Центральный контент ---
+  // --- Центральный заголовок и полоска ---
   centerOverlay: {
     ...StyleSheet.absoluteFillObject,
     alignItems: 'center',
@@ -1179,136 +1578,32 @@ const styles = StyleSheet.create({
 
   centerContent: {
     alignItems: 'center',
-    maxWidth: 440,
-    width: '100%',
   },
 
-  brandBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 183, 3, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 183, 3, 0.42)',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 999,
-    marginBottom: 20,
-  },
-
-  brandDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#FFB703',
-    marginRight: 8,
-  },
-
-  brandBadgeText: {
-    color: '#FFD166',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.6,
-  },
-
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  clapperEmoji: {
-    fontSize: 38,
-    marginRight: 10,
-  },
-
-  brandTitle: {
-    fontSize: 46,
-    fontWeight: '900',
+  titleText: {
     color: '#FFFFFF',
+    fontSize: 44,
+    fontWeight: '900',
     letterSpacing: 0.6,
-    textShadowColor: 'rgba(255, 183, 3, 0.35)',
+    textShadowColor: 'rgba(255, 183, 3, 0.38)',
     textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 16,
+    textShadowRadius: 18,
   },
 
   goldDivider: {
-    width: 150,
-    height: 4,
+    marginTop: 14,
+    width: 136,
+    height: 3,
     borderRadius: 2,
-    backgroundColor: '#FFB703',
-    marginTop: 12,
-    marginBottom: 14,
-  },
-
-  brandSubtitle: {
-    fontSize: 17,
-    color: '#CBD5E1',
-    fontWeight: '600',
-    textAlign: 'center',
-    marginBottom: 18,
-  },
-
-  featureChipsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: 8,
-    marginBottom: 28,
-  },
-
-  featureChip: {
-    backgroundColor: '#12192B',
-    borderWidth: 1,
-    borderColor: '#243255',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-
-  featureChipText: {
-    color: '#94A3B8',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // --- Загрузка ---
-  loaderBox: {
-    width: '100%',
-    maxWidth: 300,
-    alignItems: 'center',
-  },
-
-  loaderTextRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-
-  loaderText: {
-    color: '#E2E8F0',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-
-  dotsRow: {
-    flexDirection: 'row',
-    marginLeft: 6,
-    alignItems: 'center',
-    gap: 4,
-  },
-
-  loaderDot: {
-    width: 5,
-    height: 5,
-    borderRadius: 2.5,
     backgroundColor: '#FFB703',
   },
 
   progressTrack: {
-    width: '100%',
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#1E293B',
+    marginTop: 26,
+    width: 184,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: 'rgba(30, 41, 59, 0.9)',
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: '#243255',
@@ -1317,7 +1612,7 @@ const styles = StyleSheet.create({
   progressFill: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#FFB703',
-    borderRadius: 4,
+    borderRadius: 3,
   },
 
   progressShine: {
@@ -1325,41 +1620,6 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     width: 90,
-    backgroundColor: 'rgba(255, 255, 255, 0.35)',
-  },
-
-  // --- Кнопка пропуска ---
-  skipButton: {
-    position: 'absolute',
-    top: 46,
-    right: 18,
-    backgroundColor: 'rgba(18, 25, 43, 0.85)',
-    borderWidth: 1,
-    borderColor: '#243255',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-
-  skipButtonText: {
-    color: '#CBD5E1',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-
-  // --- Нижняя подпись ---
-  footerNote: {
-    position: 'absolute',
-    bottom: 28,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-
-  footerNoteText: {
-    color: '#475569',
-    fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0.4,
+    backgroundColor: 'rgba(255, 255, 255, 0.42)',
   },
 });
