@@ -32,58 +32,48 @@ jobs:
             printf "const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nconfig.resolver.unstable_enablePackageExports = false;\nconfig.resolver.resolverMainFields = ['react-native', 'browser', 'main'];\nmodule.exports = config;\n" > metro.config.js
           fi
 
-          # Если забыл создать VideoPlayer.tsx — создаём автоматически
-          if [ ! -f VideoPlayer.tsx ]; then
-            cat > VideoPlayer.tsx << 'EOF'
-          import React, { useRef, useState } from 'react';
+          if [ ! -f SplashIntro.tsx ]; then
+            cat > SplashIntro.tsx << 'EOF'
+          import React from 'react';
           import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-          import { Video, ResizeMode } from 'expo-av';
 
-          export default function VideoPlayer({ uri, title, onBack }: any) {
-            const videoRef = useRef<Video>(null);
-            const [playing, setPlaying] = useState(true);
-            const [pos, setPos] = useState(0);
-
-            async function toggle() {
-              if (!videoRef.current) return;
-              if (playing) {
-                const st = await videoRef.current.getStatusAsync();
-                if (st.isLoaded) setPos(st.positionMillis ?? 0);
-                await videoRef.current.pauseAsync();
-                setPlaying(false);
-              } else {
-                await videoRef.current.playFromPositionAsync(pos || 0);
-                setPlaying(true);
-              }
-            }
-
+          export default function SplashIntro({ isReady, onComplete }: any) {
+            React.useEffect(() => {
+              if (isReady) onComplete();
+            }, [isReady]);
             return (
-              <View style={{ flex: 1, backgroundColor: '#000' }}>
-                <Video
-                  ref={videoRef}
-                  source={{ uri }}
-                  style={{ flex: 1 }}
-                  resizeMode={ResizeMode.CONTAIN}
-                  useNativeControls={false}
-                  shouldPlay
-                  onPlaybackStatusUpdate={(st) => {
-                    if (st.isLoaded && playing) setPos(st.positionMillis ?? 0);
-                  }}
-                />
-                <TouchableOpacity
-                  onPress={onBack}
-                  style={{ position: 'absolute', top: 40, left: 14, backgroundColor: 'rgba(0,0,0,0.7)', padding: 10, borderRadius: 10 }}
-                >
-                  <Text style={{ color: '#fff', fontWeight: '700' }}>← Назад</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={toggle}
-                  style={{ position: 'absolute', alignSelf: 'center', top: '45%', backgroundColor: 'rgba(255,183,3,0.92)', width: 70, height: 70, borderRadius: 35, alignItems: 'center', justifyContent: 'center' }}
-                >
-                  <Text style={{ fontSize: 24, fontWeight: '900', color: '#090C14' }}>{playing ? '❚❚' : '▶'}</Text>
+              <View style={s.box}>
+                <Text style={s.title}>🎬 PulseBox</Text>
+                <Text style={s.sub}>Загрузка...</Text>
+                <TouchableOpacity style={s.btn} onPress={onComplete}>
+                  <Text style={s.btnText}>Пропустить</Text>
                 </TouchableOpacity>
               </View>
             );
+          }
+
+          const s = StyleSheet.create({
+            box: { flex: 1, backgroundColor: '#090C14', alignItems: 'center', justifyContent: 'center' },
+            title: { color: '#FFB703', fontSize: 32, fontWeight: '900' },
+            sub: { color: '#94A3B8', marginTop: 8 },
+            btn: { marginTop: 20, backgroundColor: '#FFB703', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 12 },
+            btnText: { color: '#090C14', fontWeight: '800' },
+          });
+          EOF
+          fi
+
+          if [ ! -f OwnerPanel.tsx ]; then
+            cat > OwnerPanel.tsx << 'EOF'
+          import React from 'react';
+          import { View, Text } from 'react-native';
+
+          export const OWNER_EMAIL = 'kovalmaksim1706@yandex.ru';
+          export const isOwner = (u: any) => !!u && u.email === OWNER_EMAIL;
+
+          export function OwnerCreateChannel() { return null; }
+          export function OwnerUploadLive() { return null; }
+          export function OwnerAnalyticsAndSchedule() {
+            return <View><Text style={{ color: '#94A3B8' }}>Статистика владельца</Text></View>;
           }
           EOF
           fi
