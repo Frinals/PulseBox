@@ -27,36 +27,27 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 🔍 Найти App.tsx и положить в корень
+      - name: 🛡️ Автоподготовка файлов и обходов ошибок
         run: |
           if [ ! -f App.tsx ] && [ ! -f App.js ] && [ ! -f App.jsx ]; then
             APP_FILE=$(find . -maxdepth 4 -type f \( -name "App.tsx" -o -name "App.js" -o -name "App.jsx" \) ! -path "*/node_modules/*" | head -n 1)
             if [ -n "$APP_FILE" ]; then
               cp "$APP_FILE" ./App.tsx
-              echo "✅ Найден и скопирован: $APP_FILE -> App.tsx"
-            else
-              echo "❌ ОШИБКА: Файл App.tsx вообще не найден в репозитории!"
-              exit 1
             fi
-          else
-            echo "✅ App.tsx уже в корне"
           fi
 
-      - name: 🛠️ Подготовить app.json для сборки
-        run: |
-          node -e "
-            const fs = require('fs');
-            let app = fs.existsSync('app.json') ? JSON.parse(fs.readFileSync('app.json')) : { expo: {} };
-            app.expo = app.expo || {};
-            app.expo.name = app.expo.name || 'PulseBox';
-            app.expo.slug = app.expo.slug || 'PulseBox';
-            app.expo.android = { ...(app.expo.android || {}), package: app.expo.android?.package || 'com.pulsebox.app' };
-            app.expo.ios = { ...(app.expo.ios || {}), bundleIdentifier: app.expo.ios?.bundleIdentifier || 'com.pulsebox.app' };
-            fs.writeFileSync('app.json', JSON.stringify(app, null, 2));
-          "
+          if [ ! -f index.js ]; then
+            printf "import { registerRootComponent } from 'expo';\nimport App from './App';\nregisterRootComponent(App);\n" > index.js
+          fi
+
+          if [ ! -f metro.config.js ]; then
+            printf "const { getDefaultConfig } = require('expo/metro-config');\nconst config = getDefaultConfig(__dirname);\nconfig.resolver.unstable_enablePackageExports = false;\nconfig.resolver.resolverMainFields = ['react-native', 'browser', 'main'];\nmodule.exports = config;\n" > metro.config.js
+          fi
 
       - name: 📦 Установить зависимости
-        run: npm install --legacy-peer-deps
+        run: |
+          npm install --legacy-peer-deps
+          npm install --legacy-peer-deps --no-save @opentelemetry/api@^1.9.0
 
       - name: 🛠️ Сгенерировать Android-проект
         run: npx expo prebuild --platform android --clean --no-install
