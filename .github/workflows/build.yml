@@ -1,12 +1,17 @@
 name: Build APK & Release
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: write
+
+concurrency:
+  group: "apk-build"
+  cancel-in-progress: true
 
 jobs:
   build-and-release:
@@ -27,7 +32,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 🛡️ Автоподготовка файлов и обходов ошибок
+      - name: 🛡️ Автоподготовка файлов
         run: |
           if [ ! -f App.tsx ] && [ ! -f App.js ] && [ ! -f App.jsx ]; then
             APP_FILE=$(find . -maxdepth 4 -type f \( -name "App.tsx" -o -name "App.js" -o -name "App.jsx" \) ! -path "*/node_modules/*" | head -n 1)
@@ -70,8 +75,8 @@ jobs:
       - name: 🚀 Создать Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.${{ github.run_number }}
-          name: PulseBox v1.${{ github.run_number }}
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('v1.{0}', github.run_number) }}
+          name: PulseBox ${{ github.ref_type == 'tag' && github.ref_name || format('v1.{0}', github.run_number) }}
           generate_release_notes: true
           files: PulseBox.apk
         env:
