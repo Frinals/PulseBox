@@ -57,6 +57,24 @@ jobs:
       - name: 🛠️ Сгенерировать Android-проект
         run: npx expo prebuild --platform android --clean --no-install
 
+      - name: 🎨 Автофикс цвета заставки
+        run: |
+          COLORS_FILE="android/app/src/main/res/values/colors.xml"
+          mkdir -p "$(dirname "$COLORS_FILE")"
+          if [ ! -f "$COLORS_FILE" ]; then
+            cat > "$COLORS_FILE" << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="splashscreen_background">#ffffff</color>
+              <color name="iconBackground">#ffffff</color>
+          </resources>
+          EOF
+          else
+            if ! grep -q "splashscreen_background" "$COLORS_FILE"; then
+              sed -i 's|</resources>|    <color name="splashscreen_background">#ffffff</color>\n</resources>|' "$COLORS_FILE"
+            fi
+          fi
+
       - name: 🏗️ Собрать APK
         run: |
           cd android
