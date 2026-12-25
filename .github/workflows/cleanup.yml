@@ -1,0 +1,98 @@
+name: Cleanup Expired Broadcasts
+
+on:
+  schedule:
+    - cron: '*/10 * * * *' # запуск каждые 10 минут
+  workflow_dispatch: # можно запустить вручную кнопкой
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 📥 Checkout
+        uses: actions/checkout@v4
+
+      - name: ⚙️ Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 📦 Install Supabase client
+        run: npm install --no-save @supabase/supabase-js@^2.49.1
+
+      - name: 🧹 Удалить завершённые эфиры навсегда
+        env:
+          SUPABASE_URL: https://hpftxjxzsjozdbaiydxw.supabase.co
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          node - <<'EOF'
+          const { createClient } = require('@supabase/supabase-js');
+
+          const url = process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_KEY;
+
+          if (!url || !key) {
+            console.error('❌ Не задан SUPABASE_URL или секрет SUPABASE_SERVICE_KEY');
+            process.exit(1);
+          }
+
+          const supabase = createClient(url, key);
+
+          function extractPath(item) {
+            if (item.video_path) return item.video_path;
+            const marker = '/object/public/videos/';
+            const idx = String(item.video_url || '').indexOf(marker);
+            if (idx === -1) return null;
+            return decodeURIComponent(String(item.video_url).slice(idx + marker.length));
+          }
+
+          (async () => {
+            const nowIso = new Date().toISOString();
+
+            // Берём только те эфиры, у которых время окончания уже прошло
+            const { data, error } = await supabase
+              .from('schedules')
+              .select('id, video_url, video_path, end_time')
+              .lt('end_time', nowIso);
+
+            if (error) {
+              console.error('❌ Ошибка выборки:', error.message);
+              process.exit(1);
+            }
+
+            if (!data || data.length === 0) {
+              console.log('✅ Нет завершённых эфиров для удаления.');
+              return;
+            }
+
+            const paths = data.map(extractPath).filter(Boolean);
+
+            // 1. Удаляем файлы из бакета videos
+            if (paths.length > 0) {
+              const { error: rmErr } = await supabase.storage
+                .from('videos')
+                .remove(paths);
+
+              if (rmErr) {
+                console.error('⚠️ Ошибка удаления файлов:', rmErr.message);
+              } else {
+                console.log('🗑 Удалено файлов из Storage:', paths.length);
+              }
+            }
+
+            // 2. Удаляем записи из таблицы schedules
+            const ids = data.map((x) => x.id);
+            const { error: delErr } = await supabase
+              .from('schedules')
+              .delete()
+              .in('id', ids);
+
+            if (delErr) {
+              console.error('❌ Ошибка удаления записей:', delErr.message);
+              process.exit(1);
+            }
+
+            console.log('🗑 Удалено записей из schedules:', ids.length);
+          })();
+          EOF
