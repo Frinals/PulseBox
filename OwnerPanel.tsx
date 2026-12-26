@@ -34,45 +34,76 @@ export function extractVideoPath(item: any): string | null {
   return decodeURIComponent(url.slice(idx + marker.length));
 }
 
-export async function purgeExpiredBroadcasts(channelId?: string): Promise<number> {
-  const nowIso = new Date().toISOString();
-
-  let query = supabase
-    .from('schedules')
-    .select('id, video_url, video_path, end_time')
-    .lt('end_time', nowIso);
-
-  if (channelId) {
-    query = query.eq('channel_id', channelId);
-  }
-
-  const { data, error } = await query;
-  if (error || !data || data.length === 0) return 0;
-
-  const paths: string[] = [];
-  data.forEach((item: any) => {
-    const p = extractVideoPath(item);
-    if (p) paths.push(p);
+// Надёжный таймаут, чтобы интерфейс никогда не зависал
+function withTimeout<T>(promise: PromiseLike<T>, ms = 3000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), ms);
+    Promise.resolve(promise).then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      }
+    );
   });
+}
 
-  if (paths.length > 0) {
-    try {
-      await supabase.storage.from('videos').remove(paths);
-    } catch {}
+// Фоновая чистка завершённых эфиров (никогда не блокирует UI)
+export async function purgeExpiredBroadcasts(channelId?: string): Promise<number> {
+  try {
+    const nowIso = new Date().toISOString();
+
+    let query = supabase
+      .from('schedules')
+      .select('id, video_url, video_path, end_time')
+      .lt('end_time', nowIso);
+
+    if (channelId) {
+      query = query.eq('channel_id', channelId);
+    }
+
+    const res: any = await withTimeout(query as any, 3000);
+    if (res?.error || !res?.data || res.data.length === 0) return 0;
+
+    const paths: string[] = [];
+    res.data.forEach((item: any) => {
+      const p = extractVideoPath(item);
+      if (p) paths.push(p);
+    });
+
+    if (paths.length > 0) {
+      try {
+        await withTimeout(
+          supabase.storage.from('videos').remove(paths) as any,
+          3000
+        );
+      } catch {}
+    }
+
+    const ids = res.data.map((x: any) => x.id);
+    const delRes: any = await withTimeout(
+      supabase.from('schedules').delete().in('id', ids) as any,
+      3000
+    );
+
+    if (delRes?.error) return 0;
+    return ids.length;
+  } catch {
+    return 0;
   }
+}
 
-  const ids = data.map((x: any) => x.id);
-  const { error: delErr } = await supabase
-    .from('schedules')
-    .delete()
-    .in('id', ids);
-
-  if (delErr) return 0;
-  return ids.length;
+function notify(title: string, msg: string) {
+  if (Platform.OS !== 'web') {
+    Alert.alert(title, msg);
+  }
 }
 
 // ============================================================
-// СОЗДАНИЕ КАНАЛА
+// 1. СОЗДАНИЕ КАНАЛА (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerCreateChannel({
   user,
@@ -88,41 +119,45 @@ export function OwnerCreateChannel({
   if (!isOwner(user)) return null;
 
   async function create() {
-    if (!isOwner(user)) {
-      setMsg('❌ Только владелец может создавать каналы');
-      return;
-    }
     if (!name.trim()) {
-      setMsg('Введи название канала');
+      setMsg('Введите название канала');
       return;
     }
 
     setBusy(true);
     setMsg('');
 
-    const { error } = await supabase.from('channels').insert({
-      name: name.trim(),
-      owner_id: user.id,
-      subscribers: 0,
-      views: 0,
-      live_viewers: 0,
-    });
+    try {
+      const res: any = await withTimeout(
+        supabase.from('channels').insert({
+          name: name.trim(),
+          owner_id: user.id,
+          subscribers: 0,
+          views: 0,
+          live_viewers: 0,
+        }) as any,
+        4000
+      );
 
-    setBusy(false);
+      if (res?.error) throw res.error;
 
-    if (error) {
-      setMsg('Ошибка: ' + error.message);
-      return;
+      setName('');
+      setMsg('Канал создан');
+      notify('Готово', 'Канал успешно создан');
+      onCreated();
+    } catch (e: any) {
+      setMsg('Не удалось создать канал. Проверьте связь.');
+    } finally {
+      setBusy(false);
     }
-
-    setName('');
-    setMsg('✅ Канал создан!');
-    onCreated();
   }
 
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>👑 Создать канал (Только владелец)</Text>
+      <Text style={p.cardTitle}>Новый канал</Text>
+      <Text style={p.cardSubtitle}>
+        Создайте канал, чтобы запускать в нём эфиры и рекламу
+      </Text>
 
       <TextInput
         style={p.input}
@@ -130,11 +165,17 @@ export function OwnerCreateChannel({
         placeholderTextColor="#64748B"
         value={name}
         onChangeText={setName}
+        editable={!busy}
       />
 
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
-      <TouchableOpacity style={p.btn} onPress={create} disabled={busy}>
+      <TouchableOpacity
+        style={[p.btn, busy && { opacity: 0.6 }]}
+        onPress={create}
+        disabled={busy}
+        activeOpacity={0.85}
+      >
         <Text style={p.btnText}>
           {busy ? 'Создаём...' : 'Создать канал'}
         </Text>
@@ -144,7 +185,7 @@ export function OwnerCreateChannel({
 }
 
 // ============================================================
-// ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА
+// 2. ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА
 // ============================================================
 export function OwnerUploadLive({
   user,
@@ -165,8 +206,6 @@ export function OwnerUploadLive({
   if (!isOwner(user)) return null;
 
   async function pickVideo() {
-    if (!isOwner(user)) return setMsg('❌ Нет доступа');
-
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Videos,
       quality: 0.6,
@@ -184,29 +223,30 @@ export function OwnerUploadLive({
       const response = await fetch(file.uri);
       const arrayBuffer = await response.arrayBuffer();
 
-      const { error } = await supabase.storage
-        .from('videos')
-        .upload(fileName, arrayBuffer, {
+      const upRes: any = await withTimeout(
+        supabase.storage.from('videos').upload(fileName, arrayBuffer, {
           contentType: 'video/mp4',
           upsert: true,
-        });
+        }) as any,
+        20000
+      );
 
-      if (error) throw error;
+      if (upRes?.error) throw upRes.error;
 
       const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
 
       setPendingUrl(data.publicUrl);
       setPendingPath(fileName);
-      setMsg('✅ Видео загружено! Укажи время эфира.');
+      setMsg('Видео готово. Укажите время эфира.');
     } catch (e: any) {
-      setMsg('Ошибка: ' + (e.message ?? 'не удалось загрузить'));
+      setMsg('Ошибка загрузки видео');
     } finally {
       setUploading(false);
     }
   }
 
   async function scheduleBroadcast() {
-    if (!isOwner(user) || !pendingUrl || !pendingPath) return;
+    if (!pendingUrl || !pendingPath) return;
 
     const start = new Date(
       Date.now() + Math.max(0, Number(minsStart) || 0) * 60000
@@ -215,39 +255,54 @@ export function OwnerUploadLive({
       start.getTime() + Math.max(1, Number(minsDur) || 1) * 60000
     );
 
-    const { error } = await supabase.from('schedules').insert({
-      channel_id: channelId,
-      video_url: pendingUrl,
-      video_path: pendingPath,
-      start_time: start.toISOString(),
-      end_time: end.toISOString(),
-      created_by: user.id,
-    });
+    try {
+      const res: any = await withTimeout(
+        supabase.from('schedules').insert({
+          channel_id: channelId,
+          video_url: pendingUrl,
+          video_path: pendingPath,
+          start_time: start.toISOString(),
+          end_time: end.toISOString(),
+          created_by: user.id,
+        }) as any,
+        4000
+      );
 
-    if (error) return setMsg('Ошибка: ' + error.message);
+      if (res?.error) throw res.error;
 
-    setMsg(
-      `✅ Эфир с ${start.toLocaleTimeString()} до ${end.toLocaleTimeString()}. После окончания видео удалится навсегда.`
-    );
-    setPendingUrl(null);
-    setPendingPath(null);
-    onScheduled();
+      setMsg(
+        `Эфир запланирован: с ${start.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })} до ${end.toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`
+      );
+
+      setPendingUrl(null);
+      setPendingPath(null);
+      onScheduled();
+    } catch {
+      setMsg('Не удалось запустить эфир');
+    }
   }
 
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>🎥 Запустить эфир (Только владелец)</Text>
+      <Text style={p.cardTitle}>Запуск эфира</Text>
 
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
       {!pendingUrl ? (
         <TouchableOpacity
-          style={p.btn}
+          style={[p.btn, uploading && { opacity: 0.6 }]}
           onPress={pickVideo}
           disabled={uploading}
+          activeOpacity={0.85}
         >
           <Text style={p.btnText}>
-            {uploading ? 'Загрузка...' : '➕ Выбрать видео из галереи'}
+            {uploading ? 'Загрузка видео...' : 'Выбрать видео'}
           </Text>
         </TouchableOpacity>
       ) : (
@@ -260,7 +315,7 @@ export function OwnerUploadLive({
             onChangeText={setMinsStart}
           />
 
-          <Text style={p.label}>Сколько минут длится эфир:</Text>
+          <Text style={p.label}>Сколько минут идёт эфир:</Text>
           <TextInput
             style={p.input}
             keyboardType="numeric"
@@ -268,13 +323,8 @@ export function OwnerUploadLive({
             onChangeText={setMinsDur}
           />
 
-          <Text style={p.hint}>
-            Как только время эфира закончится, ролик будет удалён из хранилища
-            и базы навсегда.
-          </Text>
-
           <TouchableOpacity style={p.btn} onPress={scheduleBroadcast}>
-            <Text style={p.btnText}>🚀 Запустить в эфир</Text>
+            <Text style={p.btnText}>Запустить в эфир</Text>
           </TouchableOpacity>
         </>
       )}
@@ -283,7 +333,7 @@ export function OwnerUploadLive({
 }
 
 // ============================================================
-// НАСТРОЙКИ РЕКЛАМЫ (ТОЛЬКО ВЛАДЕЛЕЦ)
+// 3. НАСТРОЙКИ РЕКЛАМЫ (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerAdSettings({ user }: { user: any }) {
   const [loading, setLoading] = useState(true);
@@ -303,43 +353,40 @@ export function OwnerAdSettings({ user }: { user: any }) {
       return;
     }
 
+    let alive = true;
+
     (async () => {
       try {
-        const { data } = await supabase
-          .from('ad_settings')
-          .select('*')
-          .eq('owner_id', user.id)
-          .maybeSingle();
+        const res: any = await withTimeout(
+          supabase
+            .from('ad_settings')
+            .select('*')
+            .eq('owner_id', user.id)
+            .maybeSingle() as any,
+          2500
+        );
 
-        if (data) {
-          setVideoUrl(data.video_url ?? null);
-          setVideoPath(data.video_path ?? null);
-          setIntervalText(String(data.interval_seconds ?? 300));
-          setEnabled(Boolean(data.enabled));
+        if (alive && res?.data) {
+          setVideoUrl(res.data.video_url ?? null);
+          setVideoPath(res.data.video_path ?? null);
+          setIntervalText(String(res.data.interval_seconds ?? 300));
+          setEnabled(Boolean(res.data.enabled));
         }
-      } catch {}
-      setLoading(false);
+      } catch {
+        // Если таблицы/сети нет — просто показываем пустую форму
+      } finally {
+        if (alive) setLoading(false);
+      }
     })();
+
+    return () => {
+      alive = false;
+    };
   }, [owner, user?.id]);
 
-  if (!owner) {
-    return (
-      <View style={p.card}>
-        <Text style={p.locked}>🔒 Настройки рекламы доступны только владельцу</Text>
-      </View>
-    );
-  }
-
-  if (loading) {
-    return (
-      <View style={p.card}>
-        <ActivityIndicator color="#FFB703" />
-      </View>
-    );
-  }
+  if (!owner) return null;
 
   async function pickAdVideo() {
-    if (!owner) return;
     const res = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Videos,
       quality: 0.6,
@@ -351,43 +398,43 @@ export function OwnerAdSettings({ user }: { user: any }) {
     const fileName = `ads/${Date.now()}.mp4`;
 
     setUploading(true);
-    setMsg('Загрузка рекламы...');
+    setMsg('Загрузка ролика...');
 
     try {
       const response = await fetch(file.uri);
       const arrayBuffer = await response.arrayBuffer();
 
-      const { error } = await supabase.storage
-        .from('videos')
-        .upload(fileName, arrayBuffer, {
+      const upRes: any = await withTimeout(
+        supabase.storage.from('videos').upload(fileName, arrayBuffer, {
           contentType: 'video/mp4',
           upsert: true,
-        });
+        }) as any,
+        20000
+      );
 
-      if (error) throw error;
+      if (upRes?.error) throw upRes.error;
 
       const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
 
       setVideoUrl(data.publicUrl);
       setVideoPath(fileName);
-      setMsg('✅ Видео рекламы загружено. Нажми «Сохранить настройки».');
-    } catch (e: any) {
-      setMsg('Ошибка загрузки: ' + (e.message ?? 'не удалось'));
+      setMsg('Ролик загружен. Нажмите «Сохранить».');
+    } catch {
+      setMsg('Не удалось загрузить ролик');
     } finally {
       setUploading(false);
     }
   }
 
   async function saveSettings() {
-    if (!owner) return;
     if (!videoUrl) {
-      setMsg('Сначала выбери видео рекламы');
+      setMsg('Сначала выберите видео');
       return;
     }
 
     const seconds = Number(intervalText);
     if (!Number.isFinite(seconds) || seconds < 5) {
-      setMsg('Интервал должен быть не меньше 5 секунд');
+      setMsg('Интервал должен быть от 5 секунд');
       return;
     }
 
@@ -395,54 +442,60 @@ export function OwnerAdSettings({ user }: { user: any }) {
     setMsg('');
 
     try {
-      const oldPath = videoPath;
+      await withTimeout(
+        supabase.from('ad_settings').delete().eq('owner_id', user.id) as any,
+        3000
+      );
 
-      // Удаляем старую запись владельца и создаём актуальную
-      const { error: delErr } = await supabase
-        .from('ad_settings')
-        .delete()
-        .eq('owner_id', user.id);
+      const insRes: any = await withTimeout(
+        supabase.from('ad_settings').insert({
+          owner_id: user.id,
+          video_url: videoUrl,
+          video_path: videoPath,
+          interval_seconds: Math.round(seconds),
+          enabled,
+        }) as any,
+        3000
+      );
 
-      if (delErr) throw delErr;
-
-      const { error: insErr } = await supabase.from('ad_settings').insert({
-        owner_id: user.id,
-        video_url: videoUrl,
-        video_path: videoPath,
-        interval_seconds: Math.round(seconds),
-        enabled: enabled,
-      });
-
-      if (insErr) throw insErr;
+      if (insRes?.error) throw insRes.error;
 
       setMsg(
         enabled
-          ? `✅ Сохранено. Реклама будет прерывать эфир каждые ${Math.round(
-              seconds
-            )} сек.`
-          : '✅ Сохранено, но реклама выключена.'
+          ? `Сохранено. Реклама каждые ${Math.round(seconds)} сек.`
+          : 'Сохранено. Реклама выключена.'
       );
-    } catch (e: any) {
-      setMsg('Ошибка: ' + (e?.message ?? 'не удалось сохранить'));
+    } catch {
+      setMsg('Не удалось сохранить настройки');
     } finally {
       setSaving(false);
     }
   }
 
+  if (loading) {
+    return (
+      <View style={p.card}>
+        <Text style={p.cardTitle}>Реклама в эфирах</Text>
+        <ActivityIndicator color="#FBBF24" style={{ marginTop: 10 }} />
+      </View>
+    );
+  }
+
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>📢 Реклама в эфирах (Только владелец)</Text>
+      <Text style={p.cardTitle}>Реклама в эфирах</Text>
+      <Text style={p.cardSubtitle}>
+        Ролик прерывает трансляцию и возвращает её на тот же момент
+      </Text>
 
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
       <Text style={p.hint}>
-        {videoUrl
-          ? 'Видео рекламы выбрано. Оно будет прерывать эфир, а после окончания эфир продолжится с того же места.'
-          : 'Видео рекламы ещё не выбрано.'}
+        {videoUrl ? 'Видео рекламы выбрано' : 'Видео рекламы не выбрано'}
       </Text>
 
       <TouchableOpacity
-        style={p.btn}
+        style={[p.btn, uploading && { opacity: 0.6 }]}
         onPress={pickAdVideo}
         disabled={uploading}
       >
@@ -450,46 +503,40 @@ export function OwnerAdSettings({ user }: { user: any }) {
           {uploading
             ? 'Загрузка...'
             : videoUrl
-            ? '🎬 Заменить видео рекламы'
-            : '➕ Выбрать видео рекламы'}
+            ? 'Заменить видео рекламы'
+            : 'Выбрать видео рекламы'}
         </Text>
       </TouchableOpacity>
 
-      <Text style={p.label}>
-        Таймаут рекламы (каждые N секунд показывать рекламу):
-      </Text>
+      <Text style={p.label}>Интервал показа рекламы (секунды):</Text>
       <TextInput
         style={p.input}
         keyboardType="numeric"
         value={intervalText}
         onChangeText={setIntervalText}
-        placeholder="Например: 60 или 300"
+        placeholder="Например: 60"
         placeholderTextColor="#64748B"
       />
 
-      <Text style={p.hint}>
-        60 = раз в минуту, 300 = раз в 5 минут.
-      </Text>
-
       <TouchableOpacity
         style={[
-          p.btn,
-          { backgroundColor: enabled ? '#22C55E' : '#334155', marginTop: 12 },
+          p.toggleBtn,
+          enabled ? p.toggleOn : p.toggleOff,
         ]}
         onPress={() => setEnabled((v) => !v)}
       >
-        <Text style={[p.btnText, !enabled && { color: '#CBD5E1' }]}>
-          {enabled ? '✅ Реклама включена' : '⛔ Реклама выключена'}
+        <Text style={[p.toggleText, !enabled && { color: '#CBD5E1' }]}>
+          {enabled ? 'Реклама включена' : 'Реклама выключена'}
         </Text>
       </TouchableOpacity>
 
       <TouchableOpacity
-        style={p.btn}
+        style={[p.btn, saving && { opacity: 0.6 }]}
         onPress={saveSettings}
         disabled={saving}
       >
         <Text style={p.btnText}>
-          {saving ? 'Сохраняем...' : '💾 Сохранить настройки рекламы'}
+          {saving ? 'Сохраняем...' : 'Сохранить настройки'}
         </Text>
       </TouchableOpacity>
     </View>
@@ -497,73 +544,58 @@ export function OwnerAdSettings({ user }: { user: any }) {
 }
 
 // ============================================================
-// ГРАФИКИ И РАСПИСАНИЕ
+// 4. СТАТИСТИКА И РАСПИСАНИЕ (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   const [channels, setChannels] = useState<any[]>([]);
   const [upcoming, setUpcoming] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
-  const [cleanupInfo, setCleanupInfo] = useState('');
 
-  async function load() {
-    if (!isOwner(user)) {
+  const owner = isOwner(user);
+
+  useEffect(() => {
+    if (!owner) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    let alive = true;
 
-    const removed = await purgeExpiredBroadcasts();
-    if (removed > 0) {
-      setCleanupInfo(`Удалено завершённых роликов: ${removed}`);
-    }
+    // Фоновая чистка не должна блокировать экран
+    purgeExpiredBroadcasts().catch(() => {});
 
-    const { data: ch } = await supabase
-      .from('channels')
-      .select('*')
-      .eq('owner_id', user.id);
-    setChannels(ch ?? []);
+    (async () => {
+      try {
+        const now = new Date().toISOString();
 
-    const now = new Date().toISOString();
-    const { data: sc } = await supabase
-      .from('schedules')
-      .select('*')
-      .gte('end_time', now)
-      .order('start_time', { ascending: true });
-    setUpcoming(sc ?? []);
+        const [chRes, scRes]: any = await withTimeout(
+          Promise.all([
+            supabase.from('channels').select('*').eq('owner_id', user.id) as any,
+            supabase
+              .from('schedules')
+              .select('*')
+              .gte('end_time', now)
+              .order('start_time', { ascending: true }) as any,
+          ]),
+          3000
+        );
 
-    setLoading(false);
-  }
+        if (!alive) return;
+        if (chRes?.data) setChannels(chRes.data);
+        if (scRes?.data) setUpcoming(scRes.data);
+      } catch {
+        // Оставляем пустые списки, без зависания
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
 
-  useEffect(() => {
-    load();
+    return () => {
+      alive = false;
+    };
+  }, [owner, user?.id]);
 
-    const t = setInterval(() => {
-      purgeExpiredBroadcasts().then((count) => {
-        if (count > 0) load();
-      });
-    }, 45000);
-
-    return () => clearInterval(t);
-  }, [user?.id]);
-
-  if (!isOwner(user)) {
-    return (
-      <View style={p.card}>
-        <Text style={p.locked}>
-          🔒 Графики и расписание доступны только владельцу
-        </Text>
-      </View>
-    );
-  }
-
-  if (loading) {
-    return (
-      <View style={p.card}>
-        <ActivityIndicator color="#FFB703" />
-      </View>
-    );
-  }
+  if (!owner) return null;
 
   const maxViews = Math.max(1, ...channels.map((c) => c.views ?? 0));
   const totalSubs = channels.reduce((sum, c) => sum + (c.subscribers ?? 0), 0);
@@ -575,7 +607,7 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   upcoming.forEach((item) => {
     const d = new Date(item.start_time);
     if (d.getTime() - Date.now() <= 7 * 24 * 60 * 60 * 1000) {
-      const key = `${weekDays[d.getDay()]} ${d.toLocaleDateString()}`;
+      const key = `${weekDays[d.getDay()]}, ${d.toLocaleDateString()}`;
       if (!byDay[key]) byDay[key] = [];
       byDay[key].push(item);
     }
@@ -584,54 +616,61 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   return (
     <View style={{ gap: 14 }}>
       <View style={p.card}>
-        <Text style={p.cardTitle}>📊 Статистика владельца</Text>
+        <Text style={p.cardTitle}>Статистика</Text>
 
-        {cleanupInfo ? <Text style={p.msg}>{cleanupInfo}</Text> : null}
-
-        <View style={p.statsRow}>
-          <View style={p.statBox}>
-            <Text style={p.statNum}>{channels.length}</Text>
-            <Text style={p.statLabel}>Каналов</Text>
-          </View>
-
-          <View style={p.statBox}>
-            <Text style={p.statNum}>{totalSubs}</Text>
-            <Text style={p.statLabel}>Подписчиков</Text>
-          </View>
-
-          <View style={p.statBox}>
-            <Text style={p.statNum}>{totalLive}</Text>
-            <Text style={p.statLabel}>Смотрят сейчас</Text>
-          </View>
-        </View>
-
-        <Text style={[p.label, { marginTop: 16 }]}>
-          Просмотры по каналам:
-        </Text>
-
-        <View style={p.chart}>
-          {channels.map((c) => {
-            const h = Math.max(14, ((c.views ?? 0) / maxViews) * 110);
-            return (
-              <View key={c.id} style={p.chartCol}>
-                <View style={{ height: 115, justifyContent: 'flex-end' }}>
-                  <View style={[p.bar, { height: h }]} />
-                </View>
-                <Text style={p.chartName} numberOfLines={1}>
-                  {c.name}
-                </Text>
-                <Text style={p.chartVal}>{c.views ?? 0}</Text>
+        {loading ? (
+          <ActivityIndicator color="#FBBF24" style={{ marginVertical: 12 }} />
+        ) : (
+          <>
+            <View style={p.statsRow}>
+              <View style={p.statBox}>
+                <Text style={p.statNum}>{channels.length}</Text>
+                <Text style={p.statLabel}>Каналов</Text>
               </View>
-            );
-          })}
-        </View>
+              <View style={p.statBox}>
+                <Text style={p.statNum}>{totalSubs}</Text>
+                <Text style={p.statLabel}>Подписчиков</Text>
+              </View>
+              <View style={p.statBox}>
+                <Text style={p.statNum}>{totalLive}</Text>
+                <Text style={p.statLabel}>В эфире</Text>
+              </View>
+            </View>
+
+            {channels.length > 0 && (
+              <>
+                <Text style={[p.label, { marginTop: 16 }]}>
+                  Просмотры каналов
+                </Text>
+                <View style={p.chart}>
+                  {channels.map((c) => {
+                    const h = Math.max(14, ((c.views ?? 0) / maxViews) * 100);
+                    return (
+                      <View key={c.id} style={p.chartCol}>
+                        <View style={{ height: 105, justifyContent: 'flex-end' }}>
+                          <View style={[p.bar, { height: h }]} />
+                        </View>
+                        <Text style={p.chartName} numberOfLines={1}>
+                          {c.name}
+                        </Text>
+                        <Text style={p.chartVal}>{c.views ?? 0}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+          </>
+        )}
       </View>
 
       <View style={p.card}>
-        <Text style={p.cardTitle}>🗓 Расписание роликов на неделю</Text>
+        <Text style={p.cardTitle}>Расписание на неделю</Text>
 
-        {Object.keys(byDay).length === 0 ? (
-          <Text style={p.hint}>На ближайшую неделю эфиров не запланировано.</Text>
+        {loading ? (
+          <ActivityIndicator color="#FBBF24" style={{ marginVertical: 12 }} />
+        ) : Object.keys(byDay).length === 0 ? (
+          <Text style={p.hint}>Ближайших эфиров нет</Text>
         ) : (
           Object.entries(byDay).map(([day, items]) => (
             <View key={day} style={p.dayBlock}>
@@ -650,7 +689,7 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
                     })}
                   </Text>
                   <Text style={p.scheduleUrl} numberOfLines={1}>
-                    {extractVideoPath(it)?.split('/').pop() ?? 'video.mp4'}
+                    {extractVideoPath(it)?.split('/').pop() ?? 'Видео'}
                   </Text>
                 </View>
               ))}
@@ -664,81 +703,104 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
 
 const p = StyleSheet.create({
   card: {
-    backgroundColor: '#12192B',
-    borderRadius: 18,
-    padding: 16,
+    backgroundColor: '#111827',
+    borderRadius: 22,
+    padding: 18,
     borderWidth: 1,
-    borderColor: '#243255',
+    borderColor: '#1F2937',
     marginBottom: 14,
   },
   cardTitle: {
     color: '#FFFFFF',
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: '800',
+    marginBottom: 4,
+  },
+  cardSubtitle: {
+    color: '#94A3B8',
+    fontSize: 13,
     marginBottom: 12,
+    lineHeight: 18,
   },
   label: {
     color: '#CBD5E1',
     fontSize: 13,
     fontWeight: '600',
     marginBottom: 6,
-    marginTop: 8,
+    marginTop: 10,
   },
   input: {
-    backgroundColor: '#0C1222',
+    backgroundColor: '#0B0F19',
     borderWidth: 1,
-    borderColor: '#27365A',
-    borderRadius: 12,
+    borderColor: '#273449',
+    borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 13,
     color: '#FFFFFF',
     fontSize: 15,
     marginBottom: 10,
   },
   btn: {
-    backgroundColor: '#FFB703',
+    backgroundColor: '#FBBF24',
     borderRadius: 14,
-    paddingVertical: 14,
+    paddingVertical: 15,
     alignItems: 'center',
     marginTop: 6,
   },
   btnText: {
     color: '#090C14',
-    fontWeight: '800',
+    fontWeight: '900',
     fontSize: 15,
   },
+  toggleBtn: {
+    borderRadius: 14,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 6,
+    borderWidth: 1,
+  },
+  toggleOn: {
+    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+    borderColor: 'rgba(34, 197, 94, 0.5)',
+  },
+  toggleOff: {
+    backgroundColor: 'rgba(148, 163, 184, 0.12)',
+    borderColor: 'rgba(148, 163, 184, 0.35)',
+  },
+  toggleText: {
+    color: '#86EFAC',
+    fontWeight: '800',
+    fontSize: 14,
+  },
   msg: {
-    color: '#FFD166',
+    color: '#FCD34D',
     fontSize: 13,
-    marginBottom: 8,
+    marginBottom: 10,
     fontWeight: '600',
   },
   hint: {
     color: '#94A3B8',
     fontSize: 13,
     lineHeight: 18,
-  },
-  locked: {
-    color: '#94A3B8',
-    fontSize: 14,
-    textAlign: 'center',
+    marginBottom: 6,
   },
   statsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 6,
+    marginTop: 8,
   },
   statBox: {
     flex: 1,
-    backgroundColor: '#0C1222',
-    borderRadius: 14,
-    paddingVertical: 14,
+    backgroundColor: '#0B0F19',
+    borderRadius: 16,
+    paddingVertical: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#243255',
+    borderColor: '#1F2937',
   },
   statNum: {
-    color: '#FFB703',
+    color: '#FBBF24',
     fontSize: 22,
     fontWeight: '900',
   },
@@ -746,17 +808,18 @@ const p = StyleSheet.create({
     color: '#94A3B8',
     fontSize: 11,
     marginTop: 4,
+    fontWeight: '600',
   },
   chart: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-around',
-    backgroundColor: '#0C1222',
-    borderRadius: 14,
+    backgroundColor: '#0B0F19',
+    borderRadius: 16,
     padding: 14,
     marginTop: 6,
     borderWidth: 1,
-    borderColor: '#243255',
+    borderColor: '#1F2937',
   },
   chartCol: {
     alignItems: 'center',
@@ -764,8 +827,8 @@ const p = StyleSheet.create({
   },
   bar: {
     width: 22,
-    borderRadius: 6,
-    backgroundColor: '#FB923C',
+    borderRadius: 7,
+    backgroundColor: '#FBBF24',
   },
   chartName: {
     color: '#CBD5E1',
@@ -778,14 +841,14 @@ const p = StyleSheet.create({
   },
   dayBlock: {
     marginTop: 10,
-    backgroundColor: '#0C1222',
-    borderRadius: 12,
+    backgroundColor: '#0B0F19',
+    borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#243255',
+    borderColor: '#1F2937',
   },
   dayTitle: {
-    color: '#FFD166',
+    color: '#FCD34D',
     fontWeight: '800',
     fontSize: 14,
     marginBottom: 6,
@@ -793,9 +856,9 @@ const p = StyleSheet.create({
   scheduleItem: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderTopWidth: 1,
-    borderTopColor: '#1E293B',
+    borderTopColor: '#1F2937',
   },
   scheduleTime: {
     color: '#E2E8F0',
