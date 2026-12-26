@@ -13,9 +13,8 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { supabase } from './supabase';
+import { supabase, uploadVideoToStorage } from './supabase';
 
-// ==== НАСТРОЙКА ДОСТУПА ВЛАДЕЛЬЦА ====
 export const OWNER_EMAIL = 'kovalmaksim1706@yandex.ru';
 export const OWNER_ID = '3e5eda1d-67ea-492e-8b45-6ffb1e7dcfb8';
 
@@ -72,7 +71,7 @@ const F = {
 };
 
 // ============================================================
-// 1. СОЗДАНИЕ КАНАЛА (ТОЛЬКО ВЛАДЕЛЕЦ)
+// 1. СОЗДАНИЕ КАНАЛА
 // ============================================================
 export function OwnerCreateChannel({
   user,
@@ -94,7 +93,6 @@ export function OwnerCreateChannel({
     setMsg('');
 
     try {
-      // Отправляем только name и owner_id — остальные поля подставятся из DEFAULT в БД
       const { data, error } = await supabase
         .from('channels')
         .insert({
@@ -109,7 +107,6 @@ export function OwnerCreateChannel({
         throw new Error(formatDbError(error));
       }
 
-      console.log('Channel created:', data);
       setName('');
       onCreated();
     } catch (e: any) {
@@ -177,7 +174,7 @@ export function OwnerCreateChannel({
 }
 
 // ============================================================
-// 2. ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА (ТОЛЬКО ВЛАДЕЛЕЦ)
+// 2. ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА
 // ============================================================
 export function OwnerUploadLive({
   user,
@@ -201,38 +198,32 @@ export function OwnerUploadLive({
   async function pickVideo() {
     if (uploading) return;
 
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
-      quality: 0.6,
-    });
-
-    if (res.canceled) return;
-
-    const file = res.assets[0];
-    const fileName = `${channelId}/${Date.now()}.mp4`;
-
-    setUploading(true);
-    setMsg('Загрузка видео...');
-
     try {
-      const response = await fetch(file.uri);
-      const arrayBuffer = await response.arrayBuffer();
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        quality: 0.5,
+        allowsEditing: false,
+      });
 
-      const { error } = await supabase.storage
-        .from('videos')
-        .upload(fileName, arrayBuffer, {
-          contentType: 'video/mp4',
-          upsert: true,
-        });
+      if (res.canceled || !res.assets || !res.assets.length) return;
 
-      if (error) throw new Error(formatDbError(error));
+      const file: any = res.assets[0];
+      const fileName = `${channelId}/${Date.now()}.mp4`;
 
-      const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
+      setUploading(true);
+      setMsg('Загрузка видео...');
 
-      setPendingUrl(data.publicUrl);
+      const publicUrl = await uploadVideoToStorage(
+        fileName,
+        file.uri,
+        file
+      );
+
+      setPendingUrl(publicUrl);
       setPendingPath(fileName);
       setMsg('Видео загружено. Укажите время эфира.');
     } catch (e: any) {
+      console.error('Upload video error:', e);
       setMsg('Ошибка загрузки: ' + (e?.message ?? 'не удалось'));
     } finally {
       setUploading(false);
@@ -363,7 +354,7 @@ export function OwnerUploadLive({
 }
 
 // ============================================================
-// 3. НАСТРОЙКИ РЕКЛАМЫ (ТОЛЬКО ВЛАДЕЛЕЦ)
+// 3. НАСТРОЙКИ РЕКЛАМЫ
 // ============================================================
 export function OwnerAdSettings({ user }: { user: any }) {
   const [loading, setLoading] = useState(true);
@@ -414,38 +405,32 @@ export function OwnerAdSettings({ user }: { user: any }) {
   async function pickAdVideo() {
     if (uploading) return;
 
-    const res = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
-      quality: 0.6,
-    });
-
-    if (res.canceled) return;
-
-    const file = res.assets[0];
-    const fileName = `ads/${Date.now()}.mp4`;
-
-    setUploading(true);
-    setMsg('Загрузка рекламы...');
-
     try {
-      const response = await fetch(file.uri);
-      const arrayBuffer = await response.arrayBuffer();
+      const res = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+        quality: 0.5,
+        allowsEditing: false,
+      });
 
-      const { error } = await supabase.storage
-        .from('videos')
-        .upload(fileName, arrayBuffer, {
-          contentType: 'video/mp4',
-          upsert: true,
-        });
+      if (res.canceled || !res.assets || !res.assets.length) return;
 
-      if (error) throw new Error(formatDbError(error));
+      const file: any = res.assets[0];
+      const fileName = `ads/${Date.now()}.mp4`;
 
-      const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
+      setUploading(true);
+      setMsg('Загрузка рекламы...');
 
-      setVideoUrl(data.publicUrl);
+      const publicUrl = await uploadVideoToStorage(
+        fileName,
+        file.uri,
+        file
+      );
+
+      setVideoUrl(publicUrl);
       setVideoPath(fileName);
       setMsg('Ролик загружен. Нажмите «Сохранить».');
     } catch (e: any) {
+      console.error('Upload ad error:', e);
       setMsg('Не удалось загрузить ролик: ' + (e?.message ?? ''));
     } finally {
       setUploading(false);
@@ -592,7 +577,7 @@ export function OwnerAdSettings({ user }: { user: any }) {
 }
 
 // ============================================================
-// 4. СТАТИСТИКА И РАСПИСАНИЕ (ТОЛЬКО ВЛАДЕЛЕЦ)
+// 4. СТАТИСТИКА И РАСПИСАНИЕ
 // ============================================================
 export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   const [channels, setChannels] = useState<any[]>([]);
@@ -630,7 +615,6 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
         if (chRes?.data) setChannels(chRes.data);
         if (scRes?.data) setUpcoming(scRes.data);
       } catch {
-        // не блокируем UI
       } finally {
         if (alive) setLoading(false);
       }
