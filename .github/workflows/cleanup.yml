@@ -96,3 +96,4 @@ jobs:
             console.log('🗑 Удалено записей из schedules:', ids.length);
           })();
           EOF
+ 
