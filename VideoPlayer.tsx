@@ -1,3 +1,4 @@
+// VideoPlayer.tsx
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -9,6 +10,7 @@ import {
 } from 'react-native';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase } from './supabase';
 
 type Props = {
   uri: string;
@@ -17,7 +19,11 @@ type Props = {
   onBack: () => void;
 };
 
-// Надёжное хранилище для веба и телефона
+type AdConfig = {
+  video_url: string;
+  interval_seconds: number;
+};
+
 const storage = {
   get: async (key: string) => {
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
@@ -43,16 +49,31 @@ const storage = {
 
 export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
   const videoRef = useRef<Video>(null);
+  const [activeUri, setActiveUri] = useState(uri);
   const [isPlaying, setIsPlaying] = useState(true);
   const [positionMs, setPositionMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
   const [savedMs, setSavedMs] = useState(0);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [loaded, setLoaded] = useState(false);
+  const [isAdPlaying, setIsAdPlaying] = useState(false);
+
   const hideTimer = useRef<any>(null);
+  const adConfigRef = useRef<AdConfig | null>(null);
+  const isAdPlayingRef = useRef(false);
+  const mainUriRef = useRef(uri);
+
+  // Сколько секунд эфира прошло с прошлой рекламы
+  const playTimeSinceAdRef = useRef(0);
+  const lastMainPosRef = useRef(-1);
+
+  // Позиция основного видео, на которую нужно вернуться после рекламы
+  const resumeAfterAdRef = useRef(0);
+  const pendingSeekMsRef = useRef<number | null>(null);
 
   const storageKey = `pulsebox_pos_${channelId}`;
 
+  // Загружаем сохранённую позицию основного видео
   useEffect(() => {
     let active = true;
     storage.get(storageKey).then((val) => {
@@ -68,6 +89,31 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
     };
   }, [storageKey]);
 
+  // Загружаем настройки рекламы
+  useEffect(() => {
+    let alive = true;
+    supabase
+      .from('ad_settings')
+      .select('video_url, interval_seconds, enabled')
+      .eq('enabled', true)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!alive) return;
+        if (data && data.video_url && Number(data.interval_seconds) > 0) {
+          adConfigRef.current = {
+            video_url: data.video_url,
+            interval_seconds: Number(data.interval_seconds),
+          };
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   function scheduleHide() {
     if (hideTimer.current) clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
@@ -81,6 +127,7 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
   }
 
   async function saveCurrentPosition() {
+    if (isAdPlayingRef.current) return;
     const video = videoRef.current;
     if (!video) return;
     try {
@@ -92,6 +139,38 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
         await storage.set(storageKey, String(pos));
       }
     } catch {}
+  }
+
+  function triggerAd(currentMainPos: number) {
+    const ad = adConfigRef.current;
+    if (!ad || !ad.video_url) return;
+
+    resumeAfterAdRef.current = currentMainPos;
+    playTimeSinceAdRef.current = 0;
+    lastMainPosRef.current = -1;
+
+    isAdPlayingRef.current = true;
+    setIsAdPlaying(true);
+    setLoaded(false);
+    setControlsVisible(true);
+    setIsPlaying(true);
+
+    setActiveUri(ad.video_url);
+  }
+
+  function finishAd() {
+    isAdPlayingRef.current = false;
+    setIsAdPlaying(false);
+
+    playTimeSinceAdRef.current = 0;
+    lastMainPosRef.current = -1;
+
+    pendingSeekMsRef.current = resumeAfterAdRef.current;
+    setLoaded(false);
+    setControlsVisible(true);
+    setIsPlaying(true);
+
+    setActiveUri(mainUriRef.current);
   }
 
   async function handlePlayPause() {
@@ -107,19 +186,30 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
     } else {
       try {
         const status = await video.getStatusAsync();
-        const currentPos = status.isLoaded ? status.positionMillis ?? 0 : 0;
-        const target = savedMs > 0 ? savedMs : currentPos;
-        await video.playFromPositionAsync(target);
+        if (isAdPlayingRef.current) {
+          await video.playAsync();
+        } else {
+          const currentPos = status.isLoaded ? status.positionMillis ?? 0 : 0;
+          const target = savedMs > 0 ? savedMs : currentPos;
+          await video.playFromPositionAsync(target);
+        }
       } catch {
         await video.playAsync();
       }
       setIsPlaying(true);
+      lastMainPosRef.current = -1;
       scheduleHide();
     }
   }
 
   async function handleBack() {
-    await saveCurrentPosition();
+    if (isAdPlayingRef.current) {
+      try {
+        await storage.set(storageKey, String(resumeAfterAdRef.current));
+      } catch {}
+    } else {
+      await saveCurrentPosition();
+    }
     onBack();
   }
 
@@ -131,31 +221,94 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
 
   function onStatus(status: AVPlaybackStatus) {
     if (!status.isLoaded) return;
+
     setPositionMs(status.positionMillis ?? 0);
     if (status.durationMillis) setDurationMs(status.durationMillis);
+
+    // Конец видео
     if (status.didJustFinish) {
+      if (isAdPlayingRef.current) {
+        finishAd();
+        return;
+      }
+
       setIsPlaying(false);
       setControlsVisible(true);
       setSavedMs(0);
       setPositionMs(0);
       storage.remove(storageKey);
+      return;
+    }
+
+    // Считаем время основного эфира для запуска рекламы
+    if (!isAdPlayingRef.current) {
+      if (status.isPlaying) {
+        const pos = status.positionMillis ?? 0;
+        if (
+          lastMainPosRef.current >= 0 &&
+          pos > lastMainPosRef.current &&
+          pos - lastMainPosRef.current < 5000
+        ) {
+          playTimeSinceAdRef.current += pos - lastMainPosRef.current;
+        }
+        lastMainPosRef.current = pos;
+
+        const ad = adConfigRef.current;
+        if (
+          ad &&
+          ad.interval_seconds > 0 &&
+          playTimeSinceAdRef.current >= ad.interval_seconds * 1000
+        ) {
+          triggerAd(pos);
+        }
+      } else {
+        lastMainPosRef.current = status.positionMillis ?? 0;
+      }
     }
   }
 
   async function onLoad(status: AVPlaybackStatus) {
     setLoaded(true);
-    if (status.isLoaded) {
-      setDurationMs(status.durationMillis ?? 0);
-      if (savedMs > 0) {
-        try {
-          await videoRef.current?.playFromPositionAsync(savedMs);
-        } catch {
-          await videoRef.current?.playAsync();
-        }
-      } else {
+    if (!status.isLoaded) return;
+
+    setDurationMs(status.durationMillis ?? 0);
+
+    if (isAdPlayingRef.current) {
+      try {
+        await videoRef.current?.playFromPositionAsync(0);
+        await videoRef.current?.playAsync();
+      } catch {
         await videoRef.current?.playAsync();
       }
+      return;
     }
+
+    if (pendingSeekMsRef.current != null) {
+      const seekTo = pendingSeekMsRef.current;
+      pendingSeekMsRef.current = null;
+      try {
+        await videoRef.current?.playFromPositionAsync(seekTo);
+        await videoRef.current?.playAsync();
+      } catch {
+        await videoRef.current?.playAsync();
+      }
+      setPositionMs(seekTo);
+      setSavedMs(seekTo);
+      lastMainPosRef.current = -1;
+      return;
+    }
+
+    if (savedMs > 0) {
+      try {
+        await videoRef.current?.playFromPositionAsync(savedMs);
+        await videoRef.current?.playAsync();
+      } catch {
+        await videoRef.current?.playAsync();
+      }
+    } else {
+      await videoRef.current?.playAsync();
+    }
+    lastMainPosRef.current = -1;
   }
 
   function fmt(ms: number) {
@@ -171,8 +324,9 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
     <View style={s.wrap}>
       <Pressable style={s.videoArea} onPress={showControls}>
         <Video
+          key={activeUri}
           ref={videoRef}
-          source={{ uri }}
+          source={{ uri: activeUri }}
           style={s.video}
           useNativeControls={false}
           resizeMode={ResizeMode.CONTAIN}
@@ -184,31 +338,42 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
 
       {!loaded && (
         <View style={s.loadingOverlay} pointerEvents="none">
-          <Text style={s.loadingText}>Загрузка видео...</Text>
+          <Text style={s.loadingText}>
+            {isAdPlaying ? 'Загрузка рекламы...' : 'Загрузка видео...'}
+          </Text>
+        </View>
+      )}
+
+      {isAdPlaying && (
+        <View pointerEvents="none" style={s.adBanner}>
+          <Text style={s.adBannerTitle}>📢 РЕКЛАМА</Text>
+          <Text style={s.adBannerSub}>
+            Эфир продолжится с того же момента
+          </Text>
         </View>
       )}
 
       {controlsVisible && (
         <>
-          {/* Верхняя панель */}
           <View style={s.topBar}>
             <TouchableOpacity style={s.roundBtn} onPress={handleBack}>
               <Text style={s.roundBtnText}>←</Text>
             </TouchableOpacity>
+
             <View style={s.liveBadge}>
-              <View style={s.liveDot} />
-              <Text style={s.liveText}>{title || 'ЭФИР'}</Text>
+              <View style={[s.liveDot, isAdPlaying && { backgroundColor: '#F87171' }]} />
+              <Text style={s.liveText}>
+                {isAdPlaying ? 'РЕКЛАМА' : title || 'ЭФИР'}
+              </Text>
             </View>
           </View>
 
-          {/* Центральная кнопка Play/Pause */}
           <View style={s.centerWrap} pointerEvents="box-none">
             <TouchableOpacity style={s.bigPlayBtn} onPress={handlePlayPause}>
               <Text style={s.bigPlayText}>{isPlaying ? '❚❚' : '▶'}</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Нижняя панель */}
           <View style={s.bottomBar}>
             <TouchableOpacity onPress={handlePlayPause} style={s.smallBtn}>
               <Text style={s.smallBtnText}>{isPlaying ? '❚❚' : '▶'}</Text>
@@ -217,10 +382,20 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
             <Text style={s.timeText}>{fmt(positionMs)}</Text>
 
             <View style={s.progressBg}>
-              <View style={[s.progressFill, { width: `${progress * 100}%` }]} />
+              <View
+                style={[
+                  s.progressFill,
+                  {
+                    width: `${progress * 100}%`,
+                    backgroundColor: isAdPlaying ? '#F87171' : '#FFB703',
+                  },
+                ]}
+              />
             </View>
 
-            <Text style={s.timeText}>{durationMs ? fmt(durationMs) : 'LIVE'}</Text>
+            <Text style={s.timeText}>
+              {durationMs ? fmt(durationMs) : isAdPlaying ? 'AD' : 'LIVE'}
+            </Text>
 
             <TouchableOpacity onPress={handleFullscreen} style={s.smallBtn}>
               <Text style={s.smallBtnText}>⛶</Text>
@@ -244,6 +419,31 @@ const s = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
   loadingText: { color: '#FFD166', fontSize: 15, fontWeight: '700' },
+
+  adBanner: {
+    position: 'absolute',
+    top: 96,
+    alignSelf: 'center',
+    backgroundColor: 'rgba(15,23,42,0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.55)',
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  adBannerTitle: {
+    color: '#F87171',
+    fontWeight: '900',
+    fontSize: 13,
+    letterSpacing: 1,
+  },
+  adBannerSub: {
+    color: '#CBD5E1',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
 
   topBar: {
     position: 'absolute',
