@@ -15,25 +15,45 @@ import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
 
+// ==== НАСТРОЙКА ДОСТУПА ВЛАДЕЛЬЦА ====
 export const OWNER_EMAIL = 'kovalmaksim1706@yandex.ru';
-export const OWNER_ID = '';
+export const OWNER_ID = '3e5eda1d-67ea-492e-8b45-6ffb1e7dcfb8';
 
 export function isOwner(user: any): boolean {
   if (!user) return false;
-  const byId = OWNER_ID.trim().length > 0 && user.id === OWNER_ID.trim();
+
+  const byId =
+    OWNER_ID.trim().length > 0 &&
+    String(user.id).toLowerCase() === OWNER_ID.trim().toLowerCase();
+
   const byEmail =
     typeof user.email === 'string' &&
     user.email.toLowerCase() === OWNER_EMAIL.toLowerCase();
+
   return byId || byEmail;
 }
 
 export function extractVideoPath(item: any): string | null {
   if (item?.video_path) return item.video_path;
+
   const url = String(item?.video_url ?? '');
   const marker = '/object/public/videos/';
   const idx = url.indexOf(marker);
+
   if (idx === -1) return null;
   return decodeURIComponent(url.slice(idx + marker.length));
+}
+
+function formatDbError(error: any): string {
+  if (!error) return 'неизвестная ошибка';
+
+  const parts: string[] = [];
+  if (error.message) parts.push(error.message);
+  if (error.code) parts.push(`код ${error.code}`);
+  if (error.details) parts.push(error.details);
+  if (error.hint) parts.push(error.hint);
+
+  return parts.join(' • ');
 }
 
 function notify(title: string, msg: string) {
@@ -52,7 +72,7 @@ const F = {
 };
 
 // ============================================================
-// СОЗДАНИЕ КАНАЛА
+// 1. СОЗДАНИЕ КАНАЛА (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerCreateChannel({
   user,
@@ -69,24 +89,42 @@ export function OwnerCreateChannel({
 
   async function create() {
     if (!name.trim() || busy) return;
+
     setBusy(true);
     setMsg('');
 
     try {
-      const { error } = await supabase.from('channels').insert({
-        name: name.trim(),
-        owner_id: user.id,
-        subscribers: 0,
-        views: 0,
-        live_viewers: 0,
-      });
+      // Отправляем только name и owner_id — остальные поля подставятся из DEFAULT в БД
+      const { data, error } = await supabase
+        .from('channels')
+        .insert({
+          name: name.trim(),
+          owner_id: user.id,
+        })
+        .select()
+        .single();
 
-      if (error) throw error;
+      if (error) {
+        console.error('Create channel error:', error);
+        throw new Error(formatDbError(error));
+      }
 
+      console.log('Channel created:', data);
       setName('');
       onCreated();
-    } catch {
-      setMsg('Не удалось создать канал. Проверьте соединение.');
+    } catch (e: any) {
+      const raw = String(e?.message ?? '').toLowerCase();
+
+      if (
+        raw.includes('failed to fetch') ||
+        raw.includes('network') ||
+        raw.includes('abort') ||
+        raw.includes('timeout')
+      ) {
+        setMsg('Нет связи с сервером. Проверьте интернет.');
+      } else {
+        setMsg('Ошибка БД: ' + (e?.message || 'не удалось создать канал'));
+      }
     } finally {
       setBusy(false);
     }
@@ -139,7 +177,7 @@ export function OwnerCreateChannel({
 }
 
 // ============================================================
-// ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА
+// 2. ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerUploadLive({
   user,
@@ -187,15 +225,15 @@ export function OwnerUploadLive({
           upsert: true,
         });
 
-      if (error) throw error;
+      if (error) throw new Error(formatDbError(error));
 
       const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
 
       setPendingUrl(data.publicUrl);
       setPendingPath(fileName);
       setMsg('Видео загружено. Укажите время эфира.');
-    } catch {
-      setMsg('Ошибка загрузки видео');
+    } catch (e: any) {
+      setMsg('Ошибка загрузки: ' + (e?.message ?? 'не удалось'));
     } finally {
       setUploading(false);
     }
@@ -222,7 +260,10 @@ export function OwnerUploadLive({
         created_by: user.id,
       });
 
-      if (error) throw error;
+      if (error) {
+        console.error('Schedule insert error:', error);
+        throw new Error(formatDbError(error));
+      }
 
       notify(
         'Эфир запущен',
@@ -233,8 +274,8 @@ export function OwnerUploadLive({
       setPendingPath(null);
       setMsg('');
       onScheduled();
-    } catch {
-      setMsg('Не удалось запустить эфир');
+    } catch (e: any) {
+      setMsg('Ошибка запуска: ' + (e?.message ?? 'не удалось'));
     } finally {
       setSaving(false);
     }
@@ -322,7 +363,7 @@ export function OwnerUploadLive({
 }
 
 // ============================================================
-// НАСТРОЙКИ РЕКЛАМЫ
+// 3. НАСТРОЙКИ РЕКЛАМЫ (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerAdSettings({ user }: { user: any }) {
   const [loading, setLoading] = useState(true);
@@ -397,15 +438,15 @@ export function OwnerAdSettings({ user }: { user: any }) {
           upsert: true,
         });
 
-      if (error) throw error;
+      if (error) throw new Error(formatDbError(error));
 
       const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
 
       setVideoUrl(data.publicUrl);
       setVideoPath(fileName);
       setMsg('Ролик загружен. Нажмите «Сохранить».');
-    } catch {
-      setMsg('Не удалось загрузить ролик');
+    } catch (e: any) {
+      setMsg('Не удалось загрузить ролик: ' + (e?.message ?? ''));
     } finally {
       setUploading(false);
     }
@@ -438,15 +479,15 @@ export function OwnerAdSettings({ user }: { user: any }) {
         enabled,
       });
 
-      if (error) throw error;
+      if (error) throw new Error(formatDbError(error));
 
       setMsg(
         enabled
           ? `Сохранено. Реклама каждые ${Math.round(seconds)} сек.`
           : 'Сохранено. Реклама выключена.'
       );
-    } catch {
-      setMsg('Не удалось сохранить настройки');
+    } catch (e: any) {
+      setMsg('Не удалось сохранить: ' + (e?.message ?? ''));
     } finally {
       setSaving(false);
     }
@@ -551,7 +592,7 @@ export function OwnerAdSettings({ user }: { user: any }) {
 }
 
 // ============================================================
-// СТАТИСТИКА И РАСПИСАНИЕ
+// 4. СТАТИСТИКА И РАСПИСАНИЕ (ТОЛЬКО ВЛАДЕЛЕЦ)
 // ============================================================
 export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   const [channels, setChannels] = useState<any[]>([]);
@@ -589,6 +630,7 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
         if (chRes?.data) setChannels(chRes.data);
         if (scRes?.data) setUpcoming(scRes.data);
       } catch {
+        // не блокируем UI
       } finally {
         if (alive) setLoading(false);
       }
@@ -823,9 +865,10 @@ const p = StyleSheet.create({
     fontSize: 13,
   },
   msg: {
-    color: '#FFD426',
+    color: '#FCA5A5',
     fontFamily: F.semi,
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 17,
     marginBottom: 10,
   },
   hint: {
