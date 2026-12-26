@@ -8,6 +8,8 @@ import {
   Pressable,
   Platform,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import { Video, ResizeMode, AVPlaybackStatus } from 'expo-av';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabase';
@@ -22,6 +24,13 @@ type Props = {
 type AdConfig = {
   video_url: string;
   interval_seconds: number;
+};
+
+const F = {
+  regular: 'Manrope_400Regular',
+  semi: 'Manrope_600SemiBold',
+  bold: 'Manrope_700Bold',
+  extra: 'Manrope_800ExtraBold',
 };
 
 const storage = {
@@ -63,17 +72,14 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
   const isAdPlayingRef = useRef(false);
   const mainUriRef = useRef(uri);
 
-  // Сколько секунд эфира прошло с прошлой рекламы
   const playTimeSinceAdRef = useRef(0);
   const lastMainPosRef = useRef(-1);
 
-  // Позиция основного видео, на которую нужно вернуться после рекламы
   const resumeAfterAdRef = useRef(0);
   const pendingSeekMsRef = useRef<number | null>(null);
 
   const storageKey = `pulsebox_pos_${channelId}`;
 
-  // Загружаем сохранённую позицию основного видео
   useEffect(() => {
     let active = true;
     storage.get(storageKey).then((val) => {
@@ -89,7 +95,6 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
     };
   }, [storageKey]);
 
-  // Загружаем настройки рекламы
   useEffect(() => {
     let alive = true;
     supabase
@@ -225,7 +230,6 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
     setPositionMs(status.positionMillis ?? 0);
     if (status.durationMillis) setDurationMs(status.durationMillis);
 
-    // Конец видео
     if (status.didJustFinish) {
       if (isAdPlayingRef.current) {
         finishAd();
@@ -240,7 +244,6 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
       return;
     }
 
-    // Считаем время основного эфира для запуска рекламы
     if (!isAdPlayingRef.current) {
       if (status.isPlaying) {
         const pos = status.positionMillis ?? 0;
@@ -346,10 +349,11 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
 
       {isAdPlaying && (
         <View pointerEvents="none" style={s.adBanner}>
-          <Text style={s.adBannerTitle}>📢 РЕКЛАМА</Text>
-          <Text style={s.adBannerSub}>
-            Эфир продолжится с того же момента
-          </Text>
+          <View style={s.adRow}>
+            <Ionicons name="megaphone" size={15} color="#F87171" />
+            <Text style={s.adBannerTitle}>РЕКЛАМА</Text>
+          </View>
+          <Text style={s.adBannerSub}>Эфир продолжится с того же места</Text>
         </View>
       )}
 
@@ -357,26 +361,45 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
         <>
           <View style={s.topBar}>
             <TouchableOpacity style={s.roundBtn} onPress={handleBack}>
-              <Text style={s.roundBtnText}>←</Text>
+              <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
             </TouchableOpacity>
 
             <View style={s.liveBadge}>
-              <View style={[s.liveDot, isAdPlaying && { backgroundColor: '#F87171' }]} />
+              <View
+                style={[
+                  s.liveDot,
+                  isAdPlaying && { backgroundColor: '#F87171' },
+                ]}
+              />
               <Text style={s.liveText}>
-                {isAdPlaying ? 'РЕКЛАМА' : title || 'ЭФИР'}
+                {isAdPlaying ? 'AD' : title || 'LIVE'}
               </Text>
             </View>
           </View>
 
           <View style={s.centerWrap} pointerEvents="box-none">
             <TouchableOpacity style={s.bigPlayBtn} onPress={handlePlayPause}>
-              <Text style={s.bigPlayText}>{isPlaying ? '❚❚' : '▶'}</Text>
+              <LinearGradient
+                colors={['#FFD426', '#FB923C']}
+                style={s.bigPlayGradient}
+              >
+                <Ionicons
+                  name={isPlaying ? 'pause' : 'play'}
+                  size={30}
+                  color="#090C14"
+                  style={!isPlaying ? { marginLeft: 4 } : undefined}
+                />
+              </LinearGradient>
             </TouchableOpacity>
           </View>
 
           <View style={s.bottomBar}>
             <TouchableOpacity onPress={handlePlayPause} style={s.smallBtn}>
-              <Text style={s.smallBtnText}>{isPlaying ? '❚❚' : '▶'}</Text>
+              <Ionicons
+                name={isPlaying ? 'pause' : 'play'}
+                size={16}
+                color="#FFFFFF"
+              />
             </TouchableOpacity>
 
             <Text style={s.timeText}>{fmt(positionMs)}</Text>
@@ -387,7 +410,7 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
                   s.progressFill,
                   {
                     width: `${progress * 100}%`,
-                    backgroundColor: isAdPlaying ? '#F87171' : '#FFB703',
+                    backgroundColor: isAdPlaying ? '#F87171' : '#FFD426',
                   },
                 ]}
               />
@@ -398,7 +421,7 @@ export default function VideoPlayer({ uri, channelId, title, onBack }: Props) {
             </Text>
 
             <TouchableOpacity onPress={handleFullscreen} style={s.smallBtn}>
-              <Text style={s.smallBtnText}>⛶</Text>
+              <Ionicons name="expand-outline" size={16} color="#FFFFFF" />
             </TouchableOpacity>
           </View>
         </>
@@ -418,11 +441,15 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: 'rgba(0,0,0,0.35)',
   },
-  loadingText: { color: '#FFD166', fontSize: 15, fontWeight: '700' },
+  loadingText: {
+    color: '#FFD426',
+    fontSize: 14,
+    fontWeight: '700',
+  },
 
   adBanner: {
     position: 'absolute',
-    top: 96,
+    top: 92,
     alignSelf: 'center',
     backgroundColor: 'rgba(15,23,42,0.92)',
     borderWidth: 1,
@@ -432,17 +459,22 @@ const s = StyleSheet.create({
     paddingVertical: 10,
     alignItems: 'center',
   },
+  adRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   adBannerTitle: {
     color: '#F87171',
-    fontWeight: '900',
-    fontSize: 13,
-    letterSpacing: 1,
+    fontFamily: F.extra,
+    fontSize: 12,
+    letterSpacing: 1.2,
   },
   adBannerSub: {
     color: '#CBD5E1',
+    fontFamily: F.semi,
     fontSize: 11,
-    fontWeight: '600',
-    marginTop: 2,
+    marginTop: 3,
   },
 
   topBar: {
@@ -459,14 +491,17 @@ const s = StyleSheet.create({
     height: 42,
     borderRadius: 21,
     backgroundColor: 'rgba(15,23,42,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  roundBtnText: { color: '#fff', fontSize: 20, fontWeight: '800' },
   liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(15,23,42,0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
@@ -475,10 +510,15 @@ const s = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#FFB703',
+    backgroundColor: '#FFD426',
     marginRight: 6,
   },
-  liveText: { color: '#fff', fontWeight: '700', fontSize: 12 },
+  liveText: {
+    color: '#fff',
+    fontFamily: F.bold,
+    fontSize: 11,
+    letterSpacing: 0.8,
+  },
 
   centerWrap: {
     ...StyleSheet.absoluteFillObject,
@@ -486,14 +526,21 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   bigPlayBtn: {
-    width: 74,
-    height: 74,
-    borderRadius: 37,
-    backgroundColor: 'rgba(255,183,3,0.92)',
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    overflow: 'hidden',
+    shadowColor: '#FFD426',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.8,
+    shadowRadius: 18,
+    elevation: 12,
+  },
+  bigPlayGradient: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  bigPlayText: { color: '#090C14', fontSize: 26, fontWeight: '900' },
 
   bottomBar: {
     position: 'absolute',
@@ -502,8 +549,10 @@ const s = StyleSheet.create({
     bottom: 24,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(15,23,42,0.82)',
-    borderRadius: 16,
+    backgroundColor: 'rgba(10,15,28,0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    borderRadius: 18,
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 8,
@@ -512,24 +561,26 @@ const s = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.1)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  smallBtnText: { color: '#fff', fontWeight: '800', fontSize: 14 },
   timeText: {
     color: '#CBD5E1',
+    fontFamily: F.semi,
     fontSize: 11,
-    fontWeight: '700',
-    minWidth: 36,
+    minWidth: 38,
     textAlign: 'center',
   },
   progressBg: {
     flex: 1,
     height: 6,
     borderRadius: 3,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.16)',
     overflow: 'hidden',
   },
-  progressFill: { height: 6, backgroundColor: '#FFB703', borderRadius: 3 },
+  progressFill: {
+    height: 6,
+    borderRadius: 3,
+  },
 });
