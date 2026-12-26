@@ -1,5 +1,5 @@
 // App.tsx
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -25,11 +25,13 @@ import {
 import VideoPlayer from './VideoPlayer';
 import {
   cacheChannels,
-  getCachedChannels,
+  getCachedChannelsSync,
+  cacheUser,
+  getCachedUserSync,
   cacheChannel,
-  getCachedChannel,
+  getCachedChannelSync,
   cacheSchedules,
-  getCachedSchedules,
+  getCachedSchedulesSync,
   findLiveSchedule,
   withTimeout,
 } from './offlineCache';
@@ -37,34 +39,36 @@ import {
 type Screen = 'channels' | 'channel' | 'settings';
 
 export default function App() {
-  const [checkingAuth, setCheckingAuth] = useState(true);
   const [splashDone, setSplashDone] = useState(false);
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<any>(() => getCachedUserSync());
   const [screen, setScreen] = useState<Screen>('channels');
   const [channelId, setChannelId] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
 
+    // 1. Мгновенно берём локальную сессию (без сети)
     supabase.auth
-      .getUser()
+      .getSession()
       .then(({ data }) => {
         if (!mounted) return;
-        setUser(data?.user ?? null);
+        const sessionUser = data?.session?.user ?? null;
+        if (sessionUser) {
+          setUser(sessionUser);
+          cacheUser(sessionUser);
+        } else if (!getCachedUserSync()) {
+          setUser(null);
+        }
       })
-      .catch(() => {
-        if (!mounted) return;
-        setUser(null);
-      })
-      .finally(() => {
-        if (!mounted) return;
-        setCheckingAuth(false);
-      });
+      .catch(() => {});
 
+    // 2. Слушаем изменения входа/выхода
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         if (!mounted) return;
-        setUser(session?.user ?? null);
+        const sessionUser = session?.user ?? null;
+        setUser(sessionUser);
+        if (sessionUser) cacheUser(sessionUser);
       }
     );
 
@@ -76,9 +80,10 @@ export default function App() {
 
   async function handleLogout() {
     try {
-      await supabase.auth.signOut();
+      await withTimeout(supabase.auth.signOut() as any, 2500);
     } catch {}
     setUser(null);
+    cacheUser(null);
     setChannelId(null);
     setScreen('channels');
   }
@@ -88,7 +93,7 @@ export default function App() {
       {splashDone && (
         <View style={styles.appLayer}>
           {!user ? (
-            <AuthScreen onAuth={(u) => setUser(u)} />
+            <AuthScreen onAuth={(u) => { setUser(u); cacheUser(u); }} />
           ) : screen === 'channel' && channelId ? (
             <ChannelScreen
               channelId={channelId}
@@ -119,7 +124,7 @@ export default function App() {
 
       {!splashDone && (
         <SplashIntro
-          isReady={!checkingAuth}
+          isReady={true}
           onComplete={() => setSplashDone(true)}
         />
       )}
@@ -172,7 +177,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             email: cleanEmail,
             password,
           }),
-          8000
+          5000
         );
 
         if (error) throw error;
@@ -184,7 +189,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
                 user_id: data.user.id,
                 display_name: cleanEmail.split('@')[0],
               }),
-              4000
+              3000
             );
           } catch {}
 
@@ -202,7 +207,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             email: cleanEmail,
             password,
           }),
-          8000
+          5000
         );
 
         if (error) {
@@ -228,9 +233,10 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
       if (
         raw.includes('failed to fetch') ||
         raw.includes('network') ||
-        raw.includes('timeout')
+        raw.includes('timeout') ||
+        raw.includes('abort')
       ) {
-        showNotice('Проблема со связью. Попробуйте ещё раз.', 'error');
+        showNotice('Сервер не отвечает. Проверьте интернет и попробуйте снова.', 'error');
       } else {
         showNotice(e?.message ?? 'Не удалось выполнить действие', 'error');
       }
@@ -375,16 +381,22 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
 }
 
 // ============================================================
-// КАНАЛЫ
+// КАНАЛЫ (МГНОВЕННЫЙ КЭШ + ФОНОВОЕ ОБНОВЛЕНИЕ)
 // ============================================================
 function ChannelsScreen({ user, onOpen, onSettings }: any) {
-  const [channels, setChannels] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [channels, setChannels] = useState<any[]>(
+    () => getCachedChannelsSync() ?? []
+  );
+  const [loading, setLoading] = useState(channels.length === 0);
   const [refreshing, setRefreshing] = useState(false);
   const owner = isOwner(user);
+  const inFlightRef = useRef(false);
 
   async function loadChannels(silent = false) {
-    if (!silent) setLoading(true);
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+
+    if (!silent && channels.length === 0) setLoading(true);
 
     try {
       const res: any = await withTimeout(
@@ -392,7 +404,7 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
           .from('channels')
           .select('id,name,owner_id,views,subscribers,created_at')
           .order('created_at', { ascending: false }) as any,
-        3000
+        3500
       );
 
       if (!res?.error && Array.isArray(res?.data)) {
@@ -400,31 +412,16 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
         cacheChannels(res.data);
       }
     } catch {
-      // При ошибке/таймауте просто остаёмся на кэше или пустом списке
+      // Игнорируем: остаёмся на кэше или пустом списке
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
       setRefreshing(false);
     }
   }
 
   useEffect(() => {
-    let alive = true;
-
-    (async () => {
-      try {
-        const cached = await getCachedChannels();
-        if (alive && cached && cached.length > 0) {
-          setChannels(cached);
-          setLoading(false);
-        }
-      } catch {}
-
-      loadChannels(true);
-    })();
-
-    return () => {
-      alive = false;
-    };
+    loadChannels(true);
   }, []);
 
   function onRefresh() {
@@ -531,14 +528,33 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
 }
 
 // ============================================================
-// ЭКРАН КАНАЛА
+// ЭКРАН КАНАЛА (МГНОВЕННЫЙ КЭШ + БЕЗ ЗАВИСАНИЙ)
 // ============================================================
 function ChannelScreen({ channelId, user, onBack }: any) {
-  const [channel, setChannel] = useState<any>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
-  const [upcoming, setUpcoming] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [channel, setChannel] = useState<any>(
+    () => getCachedChannelSync(channelId)
+  );
+  const [videoUrl, setVideoUrl] = useState<string | null>(() => {
+    const cached = getCachedSchedulesSync(channelId);
+    const live = findLiveSchedule(cached);
+    return live ? live.video_url : null;
+  });
+  const [upcoming, setUpcoming] = useState<any[]>(() => {
+    const cached = getCachedSchedulesSync(channelId) ?? [];
+    const nowMs = Date.now();
+    return cached
+      .filter((s) => new Date(s.end_time).getTime() >= nowMs)
+      .sort(
+        (a, b) =>
+          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+      );
+  });
+  const [loading, setLoading] = useState(!channel);
   const owner = isOwner(user);
+
+  const inFlightRef = useRef(false);
+  const videoRef = useRef<string | null>(videoUrl);
+  videoRef.current = videoUrl;
 
   function applySchedules(list: any[]) {
     const nowMs = Date.now();
@@ -556,7 +572,9 @@ function ChannelScreen({ channelId, user, onBack }: any) {
   }
 
   async function refresh(silent = true) {
-    if (!silent) setLoading(true);
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    if (!silent && !channel) setLoading(true);
 
     try {
       const nowIso = new Date().toISOString();
@@ -576,7 +594,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
             .order('start_time', { ascending: true })
             .limit(12) as any,
         ]),
-        3000
+        3500
       );
 
       if (chRes?.data) {
@@ -589,8 +607,9 @@ function ChannelScreen({ channelId, user, onBack }: any) {
         applySchedules(scRes.data);
       }
     } catch {
-      // Работаем на кэше, если он есть
+      // остаёмся на кэше
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }
@@ -599,28 +618,13 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     let alive = true;
     let timer: any = null;
 
-    (async () => {
-      try {
-        const [cachedCh, cachedSc] = await Promise.all([
-          getCachedChannel(channelId),
-          getCachedSchedules(channelId),
-        ]);
+    refresh(true);
 
-        if (alive) {
-          if (cachedCh) setChannel(cachedCh);
-          if (cachedSc) applySchedules(cachedSc);
-          setLoading(false);
-        }
-      } catch {}
-
-      refresh(true);
-    })();
-
-    // Опрос с разбросом (не бомбим сервер одновременно)
     const scheduleNext = () => {
-      const delay = videoUrl
+      const delay = videoRef.current
         ? 35000 + Math.floor(Math.random() * 15000)
-        : 18000 + Math.floor(Math.random() * 12000);
+        : 20000 + Math.floor(Math.random() * 12000);
+
       timer = setTimeout(async () => {
         if (!alive) return;
         await refresh(true);
@@ -870,7 +874,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // Авторизация
   authScroll: {
     flexGrow: 1,
     justifyContent: 'center',
@@ -1003,7 +1006,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
 
-  // Страницы
   page: {
     flex: 1,
     backgroundColor: '#070A12',
@@ -1067,7 +1069,6 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 
-  // Карточки каналов
   channelCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1109,7 +1110,6 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
 
-  // Скелетоны загрузки
   skeletonCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1165,7 +1165,6 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
 
-  // Не в эфире
   backBtn: {
     alignSelf: 'flex-start',
     backgroundColor: '#111827',
@@ -1277,7 +1276,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 
-  // Профиль
   profileCard: {
     backgroundColor: '#111827',
     borderRadius: 22,
