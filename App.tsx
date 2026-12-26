@@ -1,4 +1,6 @@
 // App.tsx
+// PulseBox — личное видео-приложение с трансляциями по расписанию
+
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
@@ -23,52 +25,39 @@ import {
   OwnerAdSettings,
 } from './OwnerPanel';
 import VideoPlayer from './VideoPlayer';
-import {
-  cacheChannels,
-  getCachedChannelsSync,
-  cacheUser,
-  getCachedUserSync,
-  cacheChannel,
-  getCachedChannelSync,
-  cacheSchedules,
-  getCachedSchedulesSync,
-  findLiveSchedule,
-  withTimeout,
-} from './offlineCache';
 
 type Screen = 'channels' | 'channel' | 'settings';
 
 export default function App() {
   const [splashDone, setSplashDone] = useState(false);
-  const [user, setUser] = useState<any>(() => getCachedUserSync());
+  const [authChecked, setAuthChecked] = useState(false);
+  const [user, setUser] = useState<any>(null);
   const [screen, setScreen] = useState<Screen>('channels');
-  const [channelId, setChannelId] = useState<string | null>(null);
+  const [selectedChannel, setSelectedChannel] = useState<any>(null);
 
   useEffect(() => {
     let mounted = true;
 
-    // 1. Мгновенно берём локальную сессию (без сети)
+    // Мгновенно берём локальную сессию без долгого сетевого getUser()
     supabase.auth
       .getSession()
       .then(({ data }) => {
         if (!mounted) return;
-        const sessionUser = data?.session?.user ?? null;
-        if (sessionUser) {
-          setUser(sessionUser);
-          cacheUser(sessionUser);
-        } else if (!getCachedUserSync()) {
-          setUser(null);
-        }
+        setUser(data?.session?.user ?? null);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!mounted) return;
+        setUser(null);
+      })
+      .finally(() => {
+        if (mounted) setAuthChecked(true);
+      });
 
-    // 2. Слушаем изменения входа/выхода
     const { data: authListener } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         if (!mounted) return;
-        const sessionUser = session?.user ?? null;
-        setUser(sessionUser);
-        if (sessionUser) cacheUser(sessionUser);
+        setUser(session?.user ?? null);
+        setAuthChecked(true);
       }
     );
 
@@ -80,26 +69,28 @@ export default function App() {
 
   async function handleLogout() {
     try {
-      await withTimeout(supabase.auth.signOut() as any, 2500);
-    } catch {}
+      await supabase.auth.signOut();
+    } catch {
+      // Игнорируем сетевые ошибки при выходе
+    }
     setUser(null);
-    cacheUser(null);
-    setChannelId(null);
+    setSelectedChannel(null);
     setScreen('channels');
   }
 
   return (
     <View style={styles.root}>
-      {splashDone && (
+      {/* Основное приложение после завершения заставки */}
+      {splashDone && authChecked && (
         <View style={styles.appLayer}>
           {!user ? (
-            <AuthScreen onAuth={(u) => { setUser(u); cacheUser(u); }} />
-          ) : screen === 'channel' && channelId ? (
+            <AuthScreen onAuth={(u) => setUser(u)} />
+          ) : screen === 'channel' && selectedChannel ? (
             <ChannelScreen
-              channelId={channelId}
+              channel={selectedChannel}
               user={user}
               onBack={() => {
-                setChannelId(null);
+                setSelectedChannel(null);
                 setScreen('channels');
               }}
             />
@@ -112,8 +103,8 @@ export default function App() {
           ) : (
             <ChannelsScreen
               user={user}
-              onOpen={(id) => {
-                setChannelId(id);
+              onOpen={(ch) => {
+                setSelectedChannel(ch);
                 setScreen('channel');
               }}
               onSettings={() => setScreen('settings')}
@@ -122,6 +113,7 @@ export default function App() {
         </View>
       )}
 
+      {/* Заставка: 3 падения жёлтой капли */}
       {!splashDone && (
         <SplashIntro
           isReady={true}
@@ -133,7 +125,7 @@ export default function App() {
 }
 
 // ============================================================
-// АВТОРИЗАЦИЯ
+// ЭКРАН ВХОДА И РЕГИСТРАЦИИ
 // ============================================================
 function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -172,29 +164,27 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
 
     try {
       if (mode === 'register') {
-        const { data, error } = await withTimeout<any>(
-          supabase.auth.signUp({
-            email: cleanEmail,
-            password,
-          }),
-          5000
-        );
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password,
+        });
 
         if (error) throw error;
 
         if (data.user) {
-          try {
-            await withTimeout<any>(
-              supabase.from('profiles').upsert({
-                user_id: data.user.id,
-                display_name: cleanEmail.split('@')[0],
-              }),
-              3000
+          // Не блокируем интерфейс записью профиля
+          supabase
+            .from('profiles')
+            .upsert({
+              user_id: data.user.id,
+              display_name: cleanEmail.split('@')[0],
+            })
+            .then(
+              () => {},
+              () => {}
             );
-          } catch {}
 
           if (data.session) {
-            showNotice('Добро пожаловать!', 'ok');
             onAuth(data.user);
           } else {
             showNotice('Аккаунт создан. Теперь войдите.', 'info');
@@ -202,25 +192,28 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
           }
         }
       } else {
-        const { data, error } = await withTimeout<any>(
-          supabase.auth.signInWithPassword({
-            email: cleanEmail,
-            password,
-          }),
-          5000
-        );
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
 
         if (error) {
           const lower = String(error.message ?? '').toLowerCase();
+
           if (lower.includes('email not confirmed')) {
-            throw new Error('Подтвердите почту или включите вход без подтверждения.');
+            throw new Error(
+              'Подтвердите почту или включите вход без подтверждения.'
+            );
           }
+
           if (lower.includes('invalid login credentials')) {
             throw new Error('Неверный email или пароль.');
           }
+
           if (lower.includes('email logins are disabled')) {
             throw new Error('Вход по почте отключён в настройках проекта.');
           }
+
           throw error;
         }
 
@@ -230,13 +223,14 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
       }
     } catch (e: any) {
       const raw = String(e?.message ?? '').toLowerCase();
+
       if (
         raw.includes('failed to fetch') ||
         raw.includes('network') ||
-        raw.includes('timeout') ||
-        raw.includes('abort')
+        raw.includes('abort') ||
+        raw.includes('timeout')
       ) {
-        showNotice('Сервер не отвечает. Проверьте интернет и попробуйте снова.', 'error');
+        showNotice('Сервер не отвечает. Проверьте интернет.', 'error');
       } else {
         showNotice(e?.message ?? 'Не удалось выполнить действие', 'error');
       }
@@ -265,6 +259,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             <Text style={styles.authTitle}>
               {mode === 'login' ? 'Вход в аккаунт' : 'Регистрация'}
             </Text>
+
             <Text style={styles.authSubtitle}>
               {mode === 'login'
                 ? 'Смотрите эфиры и управляйте своими каналами'
@@ -357,7 +352,7 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
             />
 
             <TouchableOpacity
-              style={[styles.goldBtn, busy && { opacity: 0.65 }]}
+              style={[styles.goldBtn, busy && styles.goldBtnDisabled]}
               onPress={handleSubmit}
               disabled={busy}
               activeOpacity={0.85}
@@ -381,14 +376,14 @@ function AuthScreen({ onAuth }: { onAuth: (u: any) => void }) {
 }
 
 // ============================================================
-// КАНАЛЫ (МГНОВЕННЫЙ КЭШ + ФОНОВОЕ ОБНОВЛЕНИЕ)
+// ЭКРАН СПИСКА КАНАЛОВ
 // ============================================================
 function ChannelsScreen({ user, onOpen, onSettings }: any) {
-  const [channels, setChannels] = useState<any[]>(
-    () => getCachedChannelsSync() ?? []
-  );
-  const [loading, setLoading] = useState(channels.length === 0);
+  const [channels, setChannels] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
   const owner = isOwner(user);
   const inFlightRef = useRef(false);
 
@@ -396,23 +391,33 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
 
-    if (!silent && channels.length === 0) setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
+    setErrorText(null);
 
     try {
-      const res: any = await withTimeout(
-        supabase
-          .from('channels')
-          .select('id,name,owner_id,views,subscribers,created_at')
-          .order('created_at', { ascending: false }) as any,
-        3500
-      );
+      const { data, error } = await supabase
+        .from('channels')
+        .select('id,name,owner_id,views,subscribers')
+        .order('created_at', { ascending: false })
+        .limit(50);
 
-      if (!res?.error && Array.isArray(res?.data)) {
-        setChannels(res.data);
-        cacheChannels(res.data);
+      if (error) throw error;
+      setChannels(data ?? []);
+    } catch (e: any) {
+      const raw = String(e?.message ?? '').toLowerCase();
+
+      if (
+        raw.includes('failed to fetch') ||
+        raw.includes('network') ||
+        raw.includes('abort') ||
+        raw.includes('timeout')
+      ) {
+        setErrorText('Не удалось загрузить каналы. Проверьте соединение.');
+      } else {
+        setErrorText(e?.message ?? 'Не удалось загрузить каналы.');
       }
-    } catch {
-      // Игнорируем: остаёмся на кэше или пустом списке
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -421,7 +426,7 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
   }
 
   useEffect(() => {
-    loadChannels(true);
+    loadChannels(false);
   }, []);
 
   function onRefresh() {
@@ -445,7 +450,7 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
     >
       <View style={styles.webCenter}>
         <View style={styles.topBar}>
-          <View style={{ flex: 1 }}>
+          <View style={styles.topBarLeft}>
             <Text style={styles.pageTitle}>Каналы</Text>
             <Text style={styles.pageSubtitle}>
               {owner ? 'Управление эфирами' : 'Смотрите трансляции'}
@@ -462,7 +467,10 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
         </View>
 
         {owner && (
-          <OwnerCreateChannel user={user} onCreated={() => loadChannels(true)} />
+          <OwnerCreateChannel
+            user={user}
+            onCreated={() => loadChannels(true)}
+          />
         )}
 
         <View style={styles.sectionHeader}>
@@ -472,17 +480,21 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
           </View>
         </View>
 
-        {loading && channels.length === 0 ? (
-          <View style={{ gap: 12 }}>
-            {[1, 2, 3].map((i) => (
-              <View key={i} style={styles.skeletonCard}>
-                <View style={styles.skeletonAvatar} />
-                <View style={{ flex: 1, gap: 8 }}>
-                  <View style={styles.skeletonLineWide} />
-                  <View style={styles.skeletonLineShort} />
-                </View>
-              </View>
-            ))}
+        {loading ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator size="large" color="#FBBF24" />
+            <Text style={styles.loadingText}>Загрузка каналов...</Text>
+          </View>
+        ) : errorText ? (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>{errorText}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => loadChannels(false)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.retryBtnText}>Повторить</Text>
+            </TouchableOpacity>
           </View>
         ) : channels.length === 0 ? (
           <View style={styles.emptyBox}>
@@ -495,14 +507,15 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
             </Text>
           </View>
         ) : (
-          <View style={{ gap: 12 }}>
+          <View style={styles.channelsList}>
             {channels.map((item) => {
               const mine = owner && item.owner_id === user.id;
+
               return (
                 <TouchableOpacity
                   key={item.id}
                   style={styles.channelCard}
-                  onPress={() => onOpen(item.id)}
+                  onPress={() => onOpen(item)}
                   activeOpacity={0.85}
                 >
                   <View style={styles.channelAvatar}>
@@ -528,86 +541,52 @@ function ChannelsScreen({ user, onOpen, onSettings }: any) {
 }
 
 // ============================================================
-// ЭКРАН КАНАЛА (МГНОВЕННЫЙ КЭШ + БЕЗ ЗАВИСАНИЙ)
+// ЭКРАН КАНАЛА (НЕ В ЭФИРЕ / ЗАПУСК ПЛЕЕРА)
 // ============================================================
-function ChannelScreen({ channelId, user, onBack }: any) {
-  const [channel, setChannel] = useState<any>(
-    () => getCachedChannelSync(channelId)
-  );
-  const [videoUrl, setVideoUrl] = useState<string | null>(() => {
-    const cached = getCachedSchedulesSync(channelId);
-    const live = findLiveSchedule(cached);
-    return live ? live.video_url : null;
-  });
-  const [upcoming, setUpcoming] = useState<any[]>(() => {
-    const cached = getCachedSchedulesSync(channelId) ?? [];
-    const nowMs = Date.now();
-    return cached
-      .filter((s) => new Date(s.end_time).getTime() >= nowMs)
-      .sort(
-        (a, b) =>
-          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
-      );
-  });
-  const [loading, setLoading] = useState(!channel);
+function ChannelScreen({ channel, user, onBack }: any) {
+  const channelId = channel.id;
+  const [schedules, setSchedules] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorText, setErrorText] = useState<string | null>(null);
+
   const owner = isOwner(user);
-
   const inFlightRef = useRef(false);
-  const videoRef = useRef<string | null>(videoUrl);
-  videoRef.current = videoUrl;
 
-  function applySchedules(list: any[]) {
-    const nowMs = Date.now();
-    const activeUpcoming = list
-      .filter((s) => new Date(s.end_time).getTime() >= nowMs)
-      .sort(
-        (a, b) =>
-          new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
-      );
-
-    setUpcoming(activeUpcoming);
-
-    const live = findLiveSchedule(list, nowMs);
-    setVideoUrl(live ? live.video_url : null);
-  }
-
-  async function refresh(silent = true) {
+  async function loadSchedules(silent = false) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    if (!silent && !channel) setLoading(true);
+
+    if (!silent) {
+      setLoading(true);
+    }
+    setErrorText(null);
 
     try {
       const nowIso = new Date().toISOString();
 
-      const [chRes, scRes]: any = await withTimeout(
-        Promise.all([
-          supabase
-            .from('channels')
-            .select('id,name,owner_id,views,subscribers')
-            .eq('id', channelId)
-            .single() as any,
-          supabase
-            .from('schedules')
-            .select('id,channel_id,video_url,start_time,end_time')
-            .eq('channel_id', channelId)
-            .gte('end_time', nowIso)
-            .order('start_time', { ascending: true })
-            .limit(12) as any,
-        ]),
-        3500
-      );
+      const { data, error } = await supabase
+        .from('schedules')
+        .select('id,channel_id,video_url,start_time,end_time')
+        .eq('channel_id', channelId)
+        .gte('end_time', nowIso)
+        .order('start_time', { ascending: true })
+        .limit(10);
 
-      if (chRes?.data) {
-        setChannel(chRes.data);
-        cacheChannel(channelId, chRes.data);
-      }
+      if (error) throw error;
+      setSchedules(data ?? []);
+    } catch (e: any) {
+      const raw = String(e?.message ?? '').toLowerCase();
 
-      if (scRes?.data) {
-        cacheSchedules(channelId, scRes.data);
-        applySchedules(scRes.data);
+      if (
+        raw.includes('failed to fetch') ||
+        raw.includes('network') ||
+        raw.includes('abort') ||
+        raw.includes('timeout')
+      ) {
+        setErrorText('Не удалось проверить эфир. Проверьте соединение.');
+      } else {
+        setErrorText(e?.message ?? 'Не удалось проверить эфир.');
       }
-    } catch {
-      // остаёмся на кэше
     } finally {
       inFlightRef.current = false;
       setLoading(false);
@@ -618,19 +597,16 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     let alive = true;
     let timer: any = null;
 
-    refresh(true);
+    loadSchedules(false);
 
     const scheduleNext = () => {
-      const delay = videoRef.current
-        ? 35000 + Math.floor(Math.random() * 15000)
-        : 20000 + Math.floor(Math.random() * 12000);
-
       timer = setTimeout(async () => {
         if (!alive) return;
-        await refresh(true);
+        await loadSchedules(true);
         if (alive) scheduleNext();
-      }, delay);
+      }, 20000);
     };
+
     scheduleNext();
 
     return () => {
@@ -639,18 +615,25 @@ function ChannelScreen({ channelId, user, onBack }: any) {
     };
   }, [channelId]);
 
-  if (loading && !channel && !videoUrl) {
-    return (
-      <View style={styles.fullScreenLoader}>
-        <ActivityIndicator size="large" color="#FBBF24" />
-      </View>
-    );
-  }
+  const nowMs = Date.now();
 
-  if (videoUrl) {
+  const live = schedules.find((s) => {
+    const start = new Date(s.start_time).getTime();
+    const end = new Date(s.end_time).getTime();
+    return start <= nowMs && nowMs <= end;
+  });
+
+  const upcoming = schedules
+    .filter((s) => new Date(s.end_time).getTime() >= nowMs)
+    .sort(
+      (a, b) =>
+        new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+    );
+
+  if (live) {
     return (
       <VideoPlayer
-        uri={videoUrl}
+        uri={live.video_url}
         channelId={channelId}
         title={channel?.name}
         onBack={onBack}
@@ -686,9 +669,30 @@ function ChannelScreen({ channelId, user, onBack }: any) {
           </View>
 
           <Text style={styles.offAirSubtitle}>
-            Сейчас трансляция не идёт. Как только начнётся эфир — видео появится здесь автоматически.
+            Сейчас трансляция не идёт. Как только начнётся эфир — видео
+            появится здесь автоматически.
           </Text>
         </View>
+
+        {loading && upcoming.length === 0 && (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color="#FBBF24" />
+            <Text style={styles.loadingText}>Проверяем расписание...</Text>
+          </View>
+        )}
+
+        {!loading && errorText && (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>{errorText}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => loadSchedules(false)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.retryBtnText}>Повторить</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {upcoming.length > 0 && (
           <View style={styles.upcomingCard}>
@@ -697,6 +701,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
             {upcoming.map((item) => {
               const start = new Date(item.start_time);
               const end = new Date(item.end_time);
+
               return (
                 <View key={item.id} style={styles.upcomingRow}>
                   <Text style={styles.upcomingDate}>
@@ -721,7 +726,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
           <OwnerUploadLive
             user={user}
             channelId={channelId}
-            onScheduled={() => refresh(true)}
+            onScheduled={() => loadSchedules(true)}
           />
         ) : null}
       </View>
@@ -730,7 +735,7 @@ function ChannelScreen({ channelId, user, onBack }: any) {
 }
 
 // ============================================================
-// НАСТРОЙКИ
+// ЭКРАН НАСТРОЕК
 // ============================================================
 function SettingsScreen({ user, onBack, onLogout }: any) {
   const owner = isOwner(user);
@@ -747,7 +752,9 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
       }
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {}
+    } catch {
+      // Игнорируем, если браузер не дал доступ к буферу
+    }
   }
 
   return (
@@ -758,7 +765,7 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
     >
       <View style={styles.webCenter}>
         <View style={styles.topBar}>
-          <View style={{ flex: 1 }}>
+          <View style={styles.topBarLeft}>
             <Text style={styles.pageTitle}>Настройки</Text>
             <Text style={styles.pageSubtitle}>Профиль и управление</Text>
           </View>
@@ -780,7 +787,7 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
               </Text>
             </View>
 
-            <View style={{ flex: 1, marginLeft: 14 }}>
+            <View style={styles.profileInfo}>
               <Text style={styles.profileName}>
                 {user.email?.split('@')[0] ?? 'Пользователь'}
               </Text>
@@ -848,32 +855,61 @@ function SettingsScreen({ user, onBack, onLogout }: any) {
 }
 
 // ============================================================
-// СТИЛИ
+// ПОЛНЫЕ СТИЛИ ПРИЛОЖЕНИЯ
 // ============================================================
 const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#070A12',
   },
+
   appLayer: {
     flex: 1,
     backgroundColor: '#070A12',
   },
+
   flex: {
     flex: 1,
   },
+
   webCenter: {
     width: '100%',
     maxWidth: 540,
     alignSelf: 'center',
   },
-  fullScreenLoader: {
-    flex: 1,
-    backgroundColor: '#070A12',
+
+  loadingCard: {
+    backgroundColor: '#111827',
+    borderRadius: 22,
+    padding: 24,
+    borderWidth: 1,
+    borderColor: '#1F2937',
     alignItems: 'center',
-    justifyContent: 'center',
+    marginBottom: 14,
   },
 
+  loadingText: {
+    color: '#94A3B8',
+    fontSize: 13,
+    marginTop: 10,
+    fontWeight: '600',
+  },
+
+  retryBtn: {
+    marginTop: 14,
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: '#FBBF24',
+  },
+
+  retryBtnText: {
+    color: '#090C14',
+    fontWeight: '900',
+    fontSize: 14,
+  },
+
+  // ---------- Авторизация ----------
   authScroll: {
     flexGrow: 1,
     justifyContent: 'center',
@@ -881,6 +917,7 @@ const styles = StyleSheet.create({
     paddingTop: 60,
     paddingBottom: 40,
   },
+
   authCard: {
     backgroundColor: '#111827',
     borderRadius: 26,
@@ -888,11 +925,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#1F2937',
   },
+
   authLogoRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 18,
   },
+
   authLogoDot: {
     width: 10,
     height: 10,
@@ -900,24 +939,28 @@ const styles = StyleSheet.create({
     backgroundColor: '#FBBF24',
     marginRight: 8,
   },
+
   authLogoText: {
     color: '#FBBF24',
     fontSize: 12,
     fontWeight: '900',
     letterSpacing: 1.6,
   },
+
   authTitle: {
     fontSize: 30,
     fontWeight: '900',
     color: '#FFFFFF',
     marginBottom: 6,
   },
+
   authSubtitle: {
     fontSize: 14,
     color: '#94A3B8',
     lineHeight: 20,
     marginBottom: 20,
   },
+
   tabsRow: {
     flexDirection: 'row',
     backgroundColor: '#0B0F19',
@@ -927,23 +970,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#1F2937',
   },
+
   tabBtn: {
     flex: 1,
     paddingVertical: 12,
     alignItems: 'center',
     borderRadius: 12,
   },
+
   tabBtnActive: {
     backgroundColor: '#FBBF24',
   },
+
   tabBtnText: {
     color: '#94A3B8',
     fontWeight: '800',
     fontSize: 14,
   },
+
   tabBtnTextActive: {
     color: '#090C14',
   },
+
   noticeBox: {
     backgroundColor: 'rgba(56, 189, 248, 0.12)',
     borderWidth: 1,
@@ -952,25 +1000,31 @@ const styles = StyleSheet.create({
     padding: 12,
     marginBottom: 14,
   },
+
   noticeBoxError: {
     backgroundColor: 'rgba(239, 68, 68, 0.14)',
     borderColor: 'rgba(239, 68, 68, 0.5)',
   },
+
   noticeBoxOk: {
     backgroundColor: 'rgba(34, 197, 94, 0.14)',
     borderColor: 'rgba(34, 197, 94, 0.5)',
   },
+
   noticeText: {
     color: '#BAE6FD',
     fontSize: 13,
     fontWeight: '600',
   },
+
   noticeTextError: {
     color: '#FCA5A5',
   },
+
   noticeTextOk: {
     color: '#86EFAC',
   },
+
   fieldLabel: {
     color: '#CBD5E1',
     fontSize: 13,
@@ -978,6 +1032,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     marginTop: 4,
   },
+
   fieldInput: {
     backgroundColor: '#0B0F19',
     borderWidth: 1,
@@ -989,6 +1044,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     marginBottom: 14,
   },
+
   goldBtn: {
     backgroundColor: '#FBBF24',
     borderRadius: 14,
@@ -996,40 +1052,57 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 6,
   },
+
+  goldBtnDisabled: {
+    opacity: 0.65,
+  },
+
   goldBtnText: {
     color: '#090C14',
     fontWeight: '900',
     fontSize: 15,
   },
+
   btnLoadingRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
 
+  // ---------- Общие страницы ----------
   page: {
     flex: 1,
     backgroundColor: '#070A12',
   },
+
   pageContent: {
     paddingHorizontal: 18,
     paddingTop: 54,
     paddingBottom: 48,
   },
+
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     marginBottom: 22,
   },
+
+  topBarLeft: {
+    flex: 1,
+  },
+
   pageTitle: {
     fontSize: 30,
     fontWeight: '900',
     color: '#FFFFFF',
   },
+
   pageSubtitle: {
     fontSize: 13,
     color: '#94A3B8',
     marginTop: 4,
   },
+
   iconBtn: {
     width: 46,
     height: 46,
@@ -1040,20 +1113,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   iconBtnText: {
     fontSize: 20,
   },
+
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     marginTop: 22,
     marginBottom: 14,
   },
+
   sectionTitle: {
     color: '#E2E8F0',
     fontSize: 17,
     fontWeight: '800',
   },
+
   countPill: {
     marginLeft: 10,
     backgroundColor: 'rgba(251, 191, 36, 0.16)',
@@ -1063,10 +1140,16 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 999,
   },
+
   countPillText: {
     color: '#FCD34D',
     fontSize: 12,
     fontWeight: '800',
+  },
+
+  // ---------- Каналы ----------
+  channelsList: {
+    gap: 12,
   },
 
   channelCard: {
@@ -1078,6 +1161,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#1F2937',
   },
+
   channelAvatar: {
     width: 52,
     height: 52,
@@ -1087,56 +1171,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 14,
   },
+
   channelAvatarEmoji: {
     fontSize: 24,
   },
+
   channelInfo: {
     flex: 1,
   },
+
   channelName: {
     color: '#FFFFFF',
     fontSize: 17,
     fontWeight: '800',
   },
+
   channelMeta: {
     color: '#94A3B8',
     fontSize: 12,
     marginTop: 4,
   },
+
   channelArrow: {
     color: '#64748B',
     fontSize: 30,
     fontWeight: '700',
     marginLeft: 8,
-  },
-
-  skeletonCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#111827',
-    borderRadius: 20,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#1F2937',
-  },
-  skeletonAvatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-    backgroundColor: '#1F2937',
-    marginRight: 14,
-  },
-  skeletonLineWide: {
-    width: '70%',
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: '#1F2937',
-  },
-  skeletonLineShort: {
-    width: '40%',
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: '#1F2937',
   },
 
   emptyBox: {
@@ -1148,15 +1208,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#1F2937',
   },
+
   emptyEmoji: {
     fontSize: 46,
   },
+
   emptyTitle: {
     color: '#FFFFFF',
-    fontSize: 19,
+    fontSize: 18,
     fontWeight: '800',
-    marginTop: 12,
+    marginTop: 8,
+    textAlign: 'center',
   },
+
   emptySubtitle: {
     color: '#94A3B8',
     fontSize: 13,
@@ -1165,6 +1229,7 @@ const styles = StyleSheet.create({
     lineHeight: 19,
   },
 
+  // ---------- Экран канала ----------
   backBtn: {
     alignSelf: 'flex-start',
     backgroundColor: '#111827',
@@ -1175,6 +1240,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     marginBottom: 18,
   },
+
   backBtnCompact: {
     backgroundColor: '#111827',
     borderWidth: 1,
@@ -1183,11 +1249,13 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 14,
   },
+
   backBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 13,
   },
+
   offAirCard: {
     backgroundColor: '#111827',
     borderRadius: 24,
@@ -1198,6 +1266,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
+
   offAirCircle: {
     width: 108,
     height: 108,
@@ -1209,15 +1278,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 18,
   },
+
   offAirEmoji: {
     fontSize: 50,
   },
+
   offAirTitle: {
     color: '#FFFFFF',
     fontSize: 24,
     fontWeight: '900',
     textAlign: 'center',
   },
+
   offBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1229,6 +1301,7 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
   },
+
   offBadgeDot: {
     width: 7,
     height: 7,
@@ -1236,12 +1309,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#F87171',
     marginRight: 7,
   },
+
   offBadgeText: {
     color: '#F87171',
     fontSize: 11,
     fontWeight: '900',
     letterSpacing: 1,
   },
+
   offAirSubtitle: {
     color: '#94A3B8',
     fontSize: 14,
@@ -1259,23 +1334,27 @@ const styles = StyleSheet.create({
     borderColor: '#1F2937',
     marginBottom: 14,
   },
+
   upcomingTitle: {
     color: '#FCD34D',
     fontSize: 14,
     fontWeight: '800',
     marginBottom: 10,
   },
+
   upcomingRow: {
     paddingVertical: 6,
     borderTopWidth: 1,
     borderTopColor: '#1F2937',
   },
+
   upcomingDate: {
     color: '#CBD5E1',
     fontSize: 13,
     fontWeight: '600',
   },
 
+  // ---------- Настройки ----------
   profileCard: {
     backgroundColor: '#111827',
     borderRadius: 22,
@@ -1284,10 +1363,12 @@ const styles = StyleSheet.create({
     borderColor: '#1F2937',
     marginBottom: 14,
   },
+
   profileHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
+
   profileAvatar: {
     width: 52,
     height: 52,
@@ -1296,51 +1377,67 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   profileAvatarText: {
     color: '#090C14',
     fontSize: 22,
     fontWeight: '900',
   },
+
+  profileInfo: {
+    flex: 1,
+    marginLeft: 14,
+  },
+
   profileName: {
     color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '800',
   },
+
   profileEmail: {
     color: '#94A3B8',
     fontSize: 13,
     marginTop: 2,
   },
+
   roleBadge: {
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
   },
+
   roleBadgeOwner: {
     backgroundColor: 'rgba(251, 191, 36, 0.14)',
     borderColor: 'rgba(251, 191, 36, 0.45)',
   },
+
   roleBadgeViewer: {
     backgroundColor: 'rgba(148, 163, 184, 0.12)',
     borderColor: 'rgba(148, 163, 184, 0.3)',
   },
+
   roleBadgeText: {
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.6,
   },
+
   roleBadgeTextOwner: {
     color: '#FCD34D',
   },
+
   roleBadgeTextViewer: {
     color: '#CBD5E1',
   },
+
   divider: {
     height: 1,
     backgroundColor: '#1F2937',
     marginVertical: 16,
   },
+
   idBox: {
     backgroundColor: '#0B0F19',
     borderRadius: 14,
@@ -1349,11 +1446,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
   },
+
   idValue: {
     color: '#FCD34D',
     fontSize: 12,
     fontWeight: '700',
   },
+
   copyBtn: {
     marginTop: 12,
     backgroundColor: '#0B0F19',
@@ -1363,11 +1462,13 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     alignItems: 'center',
   },
+
   copyBtnText: {
     color: '#E2E8F0',
     fontSize: 13,
     fontWeight: '700',
   },
+
   logoutBtn: {
     marginTop: 18,
     paddingVertical: 15,
@@ -1377,11 +1478,13 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(239, 68, 68, 0.4)',
     backgroundColor: 'rgba(239, 68, 68, 0.1)',
   },
+
   logoutBtnText: {
     color: '#F87171',
     fontWeight: '800',
     fontSize: 14,
   },
+
   versionFooter: {
     color: '#475569',
     fontSize: 12,
