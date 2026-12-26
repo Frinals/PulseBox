@@ -5,7 +5,6 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  ScrollView,
   StyleSheet,
   Alert,
   Platform,
@@ -14,7 +13,6 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
 
-// ==== НАСТРОЙКА ДОСТУПА ====
 export const OWNER_EMAIL = 'kovalmaksim1706@yandex.ru';
 export const OWNER_ID = '';
 
@@ -27,7 +25,6 @@ export function isOwner(user: any): boolean {
   return byId || byEmail;
 }
 
-// Достаём путь файла в бакете "videos" из video_path или из публичного URL
 export function extractVideoPath(item: any): string | null {
   if (item?.video_path) return item.video_path;
   const url = String(item?.video_url ?? '');
@@ -37,16 +34,13 @@ export function extractVideoPath(item: any): string | null {
   return decodeURIComponent(url.slice(idx + marker.length));
 }
 
-// ============================================================
-// БЕЗСЛЕДНОЕ УДАЛЕНИЕ ЗАВЕРШЁННЫХ ЭФИРОВ (ТОЛЬКО ПОСЛЕ end_time)
-// ============================================================
 export async function purgeExpiredBroadcasts(channelId?: string): Promise<number> {
   const nowIso = new Date().toISOString();
 
   let query = supabase
     .from('schedules')
     .select('id, video_url, video_path, end_time')
-    .lt('end_time', nowIso); // строго ПОСЛЕ окончания эфира
+    .lt('end_time', nowIso);
 
   if (channelId) {
     query = query.eq('channel_id', channelId);
@@ -61,16 +55,12 @@ export async function purgeExpiredBroadcasts(channelId?: string): Promise<number
     if (p) paths.push(p);
   });
 
-  // 1. Сначала удаляем сами файлы из Storage
   if (paths.length > 0) {
     try {
       await supabase.storage.from('videos').remove(paths);
-    } catch {
-      // попробуем всё равно удалить записи, чтобы не зависало
-    }
+    } catch {}
   }
 
-  // 2. Затем удаляем записи из базы — следов не остаётся
   const ids = data.map((x: any) => x.id);
   const { error: delErr } = await supabase
     .from('schedules')
@@ -81,16 +71,8 @@ export async function purgeExpiredBroadcasts(channelId?: string): Promise<number
   return ids.length;
 }
 
-function notify(title: string, msg: string) {
-  if (Platform.OS === 'web') {
-    console.log(`${title}: ${msg}`);
-  } else {
-    Alert.alert(title, msg);
-  }
-}
-
 // ============================================================
-// 1. ФОРМА СОЗДАНИЯ КАНАЛА (ТОЛЬКО ВЛАДЕЛЕЦ)
+// СОЗДАНИЕ КАНАЛА
 // ============================================================
 export function OwnerCreateChannel({
   user,
@@ -162,7 +144,7 @@ export function OwnerCreateChannel({
 }
 
 // ============================================================
-// 2. ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА (ТОЛЬКО ВЛАДЕЛЕЦ)
+// ЗАГРУЗКА ВИДЕО И ЗАПУСК ЭФИРА
 // ============================================================
 export function OwnerUploadLive({
   user,
@@ -301,7 +283,221 @@ export function OwnerUploadLive({
 }
 
 // ============================================================
-// 3. ГРАФИКИ КАНАЛОВ И РАСПИСАНИЕ (ТОЛЬКО ВЛАДЕЛЕЦ)
+// НАСТРОЙКИ РЕКЛАМЫ (ТОЛЬКО ВЛАДЕЛЕЦ)
+// ============================================================
+export function OwnerAdSettings({ user }: { user: any }) {
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoPath, setVideoPath] = useState<string | null>(null);
+  const [intervalText, setIntervalText] = useState('300');
+  const [enabled, setEnabled] = useState(true);
+  const [msg, setMsg] = useState('');
+
+  const owner = isOwner(user);
+
+  useEffect(() => {
+    if (!owner) {
+      setLoading(false);
+      return;
+    }
+
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from('ad_settings')
+          .select('*')
+          .eq('owner_id', user.id)
+          .maybeSingle();
+
+        if (data) {
+          setVideoUrl(data.video_url ?? null);
+          setVideoPath(data.video_path ?? null);
+          setIntervalText(String(data.interval_seconds ?? 300));
+          setEnabled(Boolean(data.enabled));
+        }
+      } catch {}
+      setLoading(false);
+    })();
+  }, [owner, user?.id]);
+
+  if (!owner) {
+    return (
+      <View style={p.card}>
+        <Text style={p.locked}>🔒 Настройки рекламы доступны только владельцу</Text>
+      </View>
+    );
+  }
+
+  if (loading) {
+    return (
+      <View style={p.card}>
+        <ActivityIndicator color="#FFB703" />
+      </View>
+    );
+  }
+
+  async function pickAdVideo() {
+    if (!owner) return;
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Videos,
+      quality: 0.6,
+    });
+
+    if (res.canceled) return;
+
+    const file = res.assets[0];
+    const fileName = `ads/${Date.now()}.mp4`;
+
+    setUploading(true);
+    setMsg('Загрузка рекламы...');
+
+    try {
+      const response = await fetch(file.uri);
+      const arrayBuffer = await response.arrayBuffer();
+
+      const { error } = await supabase.storage
+        .from('videos')
+        .upload(fileName, arrayBuffer, {
+          contentType: 'video/mp4',
+          upsert: true,
+        });
+
+      if (error) throw error;
+
+      const { data } = supabase.storage.from('videos').getPublicUrl(fileName);
+
+      setVideoUrl(data.publicUrl);
+      setVideoPath(fileName);
+      setMsg('✅ Видео рекламы загружено. Нажми «Сохранить настройки».');
+    } catch (e: any) {
+      setMsg('Ошибка загрузки: ' + (e.message ?? 'не удалось'));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function saveSettings() {
+    if (!owner) return;
+    if (!videoUrl) {
+      setMsg('Сначала выбери видео рекламы');
+      return;
+    }
+
+    const seconds = Number(intervalText);
+    if (!Number.isFinite(seconds) || seconds < 5) {
+      setMsg('Интервал должен быть не меньше 5 секунд');
+      return;
+    }
+
+    setSaving(true);
+    setMsg('');
+
+    try {
+      const oldPath = videoPath;
+
+      // Удаляем старую запись владельца и создаём актуальную
+      const { error: delErr } = await supabase
+        .from('ad_settings')
+        .delete()
+        .eq('owner_id', user.id);
+
+      if (delErr) throw delErr;
+
+      const { error: insErr } = await supabase.from('ad_settings').insert({
+        owner_id: user.id,
+        video_url: videoUrl,
+        video_path: videoPath,
+        interval_seconds: Math.round(seconds),
+        enabled: enabled,
+      });
+
+      if (insErr) throw insErr;
+
+      setMsg(
+        enabled
+          ? `✅ Сохранено. Реклама будет прерывать эфир каждые ${Math.round(
+              seconds
+            )} сек.`
+          : '✅ Сохранено, но реклама выключена.'
+      );
+    } catch (e: any) {
+      setMsg('Ошибка: ' + (e?.message ?? 'не удалось сохранить'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <View style={p.card}>
+      <Text style={p.cardTitle}>📢 Реклама в эфирах (Только владелец)</Text>
+
+      {msg ? <Text style={p.msg}>{msg}</Text> : null}
+
+      <Text style={p.hint}>
+        {videoUrl
+          ? 'Видео рекламы выбрано. Оно будет прерывать эфир, а после окончания эфир продолжится с того же места.'
+          : 'Видео рекламы ещё не выбрано.'}
+      </Text>
+
+      <TouchableOpacity
+        style={p.btn}
+        onPress={pickAdVideo}
+        disabled={uploading}
+      >
+        <Text style={p.btnText}>
+          {uploading
+            ? 'Загрузка...'
+            : videoUrl
+            ? '🎬 Заменить видео рекламы'
+            : '➕ Выбрать видео рекламы'}
+        </Text>
+      </TouchableOpacity>
+
+      <Text style={p.label}>
+        Таймаут рекламы (каждые N секунд показывать рекламу):
+      </Text>
+      <TextInput
+        style={p.input}
+        keyboardType="numeric"
+        value={intervalText}
+        onChangeText={setIntervalText}
+        placeholder="Например: 60 или 300"
+        placeholderTextColor="#64748B"
+      />
+
+      <Text style={p.hint}>
+        60 = раз в минуту, 300 = раз в 5 минут.
+      </Text>
+
+      <TouchableOpacity
+        style={[
+          p.btn,
+          { backgroundColor: enabled ? '#22C55E' : '#334155', marginTop: 12 },
+        ]}
+        onPress={() => setEnabled((v) => !v)}
+      >
+        <Text style={[p.btnText, !enabled && { color: '#CBD5E1' }]}>
+          {enabled ? '✅ Реклама включена' : '⛔ Реклама выключена'}
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={p.btn}
+        onPress={saveSettings}
+        disabled={saving}
+      >
+        <Text style={p.btnText}>
+          {saving ? 'Сохраняем...' : '💾 Сохранить настройки рекламы'}
+        </Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// ============================================================
+// ГРАФИКИ И РАСПИСАНИЕ
 // ============================================================
 export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   const [channels, setChannels] = useState<any[]>([]);
@@ -317,7 +513,6 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
 
     setLoading(true);
 
-    // Заодно чистим завершённые эфиры
     const removed = await purgeExpiredBroadcasts();
     if (removed > 0) {
       setCleanupInfo(`Удалено завершённых роликов: ${removed}`);
@@ -343,7 +538,6 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   useEffect(() => {
     load();
 
-    // Пока владелец в приложении, каждые 45 секунд тихо подчищаем
     const t = setInterval(() => {
       purgeExpiredBroadcasts().then((count) => {
         if (count > 0) load();
