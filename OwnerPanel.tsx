@@ -10,6 +10,8 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { supabase } from './supabase';
 
@@ -39,6 +41,15 @@ function notify(title: string, msg: string) {
     Alert.alert(title, msg);
   }
 }
+
+const F = {
+  heading: 'SpaceGrotesk_600SemiBold',
+  regular: 'Manrope_400Regular',
+  medium: 'Manrope_500Medium',
+  semi: 'Manrope_600SemiBold',
+  bold: 'Manrope_700Bold',
+  extra: 'Manrope_800ExtraBold',
+};
 
 // ============================================================
 // СОЗДАНИЕ КАНАЛА
@@ -83,10 +94,17 @@ export function OwnerCreateChannel({
 
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>Новый канал</Text>
-      <Text style={p.cardSubtitle}>
-        Создайте канал, чтобы запускать в нём эфиры
-      </Text>
+      <View style={p.cardHeader}>
+        <View style={p.iconCircle}>
+          <Ionicons name="add-circle-outline" size={20} color="#FFD426" />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={p.cardTitle}>Новый канал</Text>
+          <Text style={p.cardSubtitle}>
+            Создайте канал для запуска эфиров
+          </Text>
+        </View>
+      </View>
 
       <TextInput
         style={p.input}
@@ -100,14 +118,21 @@ export function OwnerCreateChannel({
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
       <TouchableOpacity
-        style={[p.btn, busy && { opacity: 0.6 }]}
+        style={[p.btnWrap, busy && { opacity: 0.6 }]}
         onPress={create}
         disabled={busy}
-        activeOpacity={0.85}
+        activeOpacity={0.88}
       >
-        <Text style={p.btnText}>
-          {busy ? 'Создаём...' : 'Создать канал'}
-        </Text>
+        <LinearGradient
+          colors={['#FFD426', '#FB923C']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={p.btn}
+        >
+          <Text style={p.btnText}>
+            {busy ? 'Создаём...' : 'Создать канал'}
+          </Text>
+        </LinearGradient>
       </TouchableOpacity>
     </View>
   );
@@ -217,20 +242,43 @@ export function OwnerUploadLive({
 
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>Запуск эфира</Text>
+      <View style={p.cardHeader}>
+        <View style={p.iconCircle}>
+          <Ionicons name="radio-outline" size={20} color="#FFD426" />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={p.cardTitle}>Запуск эфира</Text>
+          <Text style={p.cardSubtitle}>
+            Видео удалится навсегда после окончания
+          </Text>
+        </View>
+      </View>
 
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
       {!pendingUrl ? (
         <TouchableOpacity
-          style={[p.btn, uploading && { opacity: 0.6 }]}
+          style={[p.btnWrap, uploading && { opacity: 0.6 }]}
           onPress={pickVideo}
           disabled={uploading}
-          activeOpacity={0.85}
+          activeOpacity={0.88}
         >
-          <Text style={p.btnText}>
-            {uploading ? 'Загрузка видео...' : 'Выбрать видео'}
-          </Text>
+          <LinearGradient
+            colors={['#FFD426', '#FB923C']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={p.btn}
+          >
+            <Ionicons
+              name="cloud-upload-outline"
+              size={18}
+              color="#090C14"
+              style={{ marginRight: 8 }}
+            />
+            <Text style={p.btnText}>
+              {uploading ? 'Загрузка видео...' : 'Выбрать видео'}
+            </Text>
+          </LinearGradient>
         </TouchableOpacity>
       ) : (
         <>
@@ -251,13 +299,21 @@ export function OwnerUploadLive({
           />
 
           <TouchableOpacity
-            style={[p.btn, saving && { opacity: 0.6 }]}
+            style={[p.btnWrap, saving && { opacity: 0.6 }]}
             onPress={scheduleBroadcast}
             disabled={saving}
+            activeOpacity={0.88}
           >
-            <Text style={p.btnText}>
-              {saving ? 'Запускаем...' : 'Запустить в эфир'}
-            </Text>
+            <LinearGradient
+              colors={['#FFD426', '#FB923C']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={p.btn}
+            >
+              <Text style={p.btnText}>
+                {saving ? 'Запускаем...' : 'Запустить в эфир'}
+              </Text>
+            </LinearGradient>
           </TouchableOpacity>
         </>
       )}
@@ -400,17 +456,24 @@ export function OwnerAdSettings({ user }: { user: any }) {
     return (
       <View style={p.card}>
         <Text style={p.cardTitle}>Реклама в эфирах</Text>
-        <ActivityIndicator color="#FBBF24" style={{ marginTop: 10 }} />
+        <ActivityIndicator color="#FFD426" style={{ marginTop: 10 }} />
       </View>
     );
   }
 
   return (
     <View style={p.card}>
-      <Text style={p.cardTitle}>Реклама в эфирах</Text>
-      <Text style={p.cardSubtitle}>
-        Ролик прерывает эфир и возвращает его на тот же момент
-      </Text>
+      <View style={p.cardHeader}>
+        <View style={p.iconCircle}>
+          <Ionicons name="megaphone-outline" size={20} color="#FFD426" />
+        </View>
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={p.cardTitle}>Реклама в эфирах</Text>
+          <Text style={p.cardSubtitle}>
+            Вставка рекламы без потери места эфира
+          </Text>
+        </View>
+      </View>
 
       {msg ? <Text style={p.msg}>{msg}</Text> : null}
 
@@ -419,17 +482,25 @@ export function OwnerAdSettings({ user }: { user: any }) {
       </Text>
 
       <TouchableOpacity
-        style={[p.btn, uploading && { opacity: 0.6 }]}
+        style={[p.btnWrap, uploading && { opacity: 0.6 }]}
         onPress={pickAdVideo}
         disabled={uploading}
+        activeOpacity={0.88}
       >
-        <Text style={p.btnText}>
-          {uploading
-            ? 'Загрузка...'
-            : videoUrl
-            ? 'Заменить видео рекламы'
-            : 'Выбрать видео рекламы'}
-        </Text>
+        <LinearGradient
+          colors={['#FFD426', '#FB923C']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={p.btn}
+        >
+          <Text style={p.btnText}>
+            {uploading
+              ? 'Загрузка...'
+              : videoUrl
+              ? 'Заменить видео рекламы'
+              : 'Выбрать видео рекламы'}
+          </Text>
+        </LinearGradient>
       </TouchableOpacity>
 
       <Text style={p.label}>Интервал показа рекламы (секунды):</Text>
@@ -445,27 +516,42 @@ export function OwnerAdSettings({ user }: { user: any }) {
       <TouchableOpacity
         style={[p.toggleBtn, enabled ? p.toggleOn : p.toggleOff]}
         onPress={() => setEnabled((v) => !v)}
+        activeOpacity={0.8}
       >
+        <Ionicons
+          name={enabled ? 'checkmark-circle' : 'close-circle-outline'}
+          size={18}
+          color={enabled ? '#4ADE80' : '#94A3B8'}
+          style={{ marginRight: 8 }}
+        />
         <Text style={[p.toggleText, !enabled && { color: '#CBD5E1' }]}>
           {enabled ? 'Реклама включена' : 'Реклама выключена'}
         </Text>
       </TouchableOpacity>
 
       <TouchableOpacity
-        style={[p.btn, saving && { opacity: 0.6 }]}
+        style={[p.btnWrap, saving && { opacity: 0.6 }]}
         onPress={saveSettings}
         disabled={saving}
+        activeOpacity={0.88}
       >
-        <Text style={p.btnText}>
-          {saving ? 'Сохраняем...' : 'Сохранить настройки'}
-        </Text>
+        <LinearGradient
+          colors={['#FFD426', '#FB923C']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0 }}
+          style={p.btn}
+        >
+          <Text style={p.btnText}>
+            {saving ? 'Сохраняем...' : 'Сохранить настройки'}
+          </Text>
+        </LinearGradient>
       </TouchableOpacity>
     </View>
   );
 }
 
 // ============================================================
-// СТАТИСТИКА И РАСПИСАНИЕ (БЕЗ БЛОКИРУЮЩЕЙ ЧИСТКИ)
+// СТАТИСТИКА И РАСПИСАНИЕ
 // ============================================================
 export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   const [channels, setChannels] = useState<any[]>([]);
@@ -486,7 +572,6 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
       try {
         const now = new Date().toISOString();
 
-        // Только 2 параллельных запроса, без вложенных удалений Storage
         const [chRes, scRes]: any = await Promise.all([
           supabase
             .from('channels')
@@ -504,7 +589,6 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
         if (chRes?.data) setChannels(chRes.data);
         if (scRes?.data) setUpcoming(scRes.data);
       } catch {
-        // не зависаем — просто показываем пустые блоки
       } finally {
         if (alive) setLoading(false);
       }
@@ -539,10 +623,18 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
   return (
     <View style={{ gap: 14 }}>
       <View style={p.card}>
-        <Text style={p.cardTitle}>Статистика</Text>
+        <View style={p.cardHeader}>
+          <View style={p.iconCircle}>
+            <Ionicons name="bar-chart-outline" size={20} color="#FFD426" />
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={p.cardTitle}>Статистика</Text>
+            <Text style={p.cardSubtitle}>Обзор ваших каналов</Text>
+          </View>
+        </View>
 
         {loading ? (
-          <ActivityIndicator color="#FBBF24" style={{ marginVertical: 12 }} />
+          <ActivityIndicator color="#FFD426" style={{ marginVertical: 12 }} />
         ) : (
           <>
             <View style={p.statsRow}>
@@ -573,7 +665,10 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
                         <View
                           style={{ height: 105, justifyContent: 'flex-end' }}
                         >
-                          <View style={[p.bar, { height: h }]} />
+                          <LinearGradient
+                            colors={['#FFD426', '#FB923C']}
+                            style={[p.bar, { height: h }]}
+                          />
                         </View>
                         <Text style={p.chartName} numberOfLines={1}>
                           {c.name}
@@ -590,10 +685,18 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
       </View>
 
       <View style={p.card}>
-        <Text style={p.cardTitle}>Расписание на неделю</Text>
+        <View style={p.cardHeader}>
+          <View style={p.iconCircle}>
+            <Ionicons name="calendar-outline" size={20} color="#FFD426" />
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={p.cardTitle}>Расписание</Text>
+            <Text style={p.cardSubtitle}>Ближайшие эфиры на неделю</Text>
+          </View>
+        </View>
 
         {loading ? (
-          <ActivityIndicator color="#FBBF24" style={{ marginVertical: 12 }} />
+          <ActivityIndicator color="#FFD426" style={{ marginVertical: 12 }} />
         ) : Object.keys(byDay).length === 0 ? (
           <Text style={p.hint}>Ближайших эфиров нет</Text>
         ) : (
@@ -628,123 +731,145 @@ export function OwnerAnalyticsAndSchedule({ user }: { user: any }) {
 
 const p = StyleSheet.create({
   card: {
-    backgroundColor: '#111827',
-    borderRadius: 22,
+    backgroundColor: 'rgba(15, 22, 38, 0.86)',
+    borderRadius: 24,
     padding: 18,
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: 'rgba(255, 255, 255, 0.08)',
     marginBottom: 14,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  iconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: 'rgba(255, 212, 38, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cardTitle: {
     color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-    marginBottom: 4,
+    fontFamily: F.heading,
+    fontSize: 17,
   },
   cardSubtitle: {
     color: '#94A3B8',
-    fontSize: 13,
-    marginBottom: 12,
-    lineHeight: 18,
+    fontFamily: F.regular,
+    fontSize: 12,
+    marginTop: 2,
   },
   label: {
-    color: '#CBD5E1',
-    fontSize: 13,
-    fontWeight: '600',
+    color: '#94A3B8',
+    fontFamily: F.bold,
+    fontSize: 10,
+    letterSpacing: 1,
     marginBottom: 6,
     marginTop: 10,
   },
   input: {
-    backgroundColor: '#0B0F19',
+    backgroundColor: 'rgba(5, 7, 13, 0.92)',
     borderWidth: 1,
-    borderColor: '#273449',
+    borderColor: 'rgba(255, 255, 255, 0.09)',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 13,
     color: '#FFFFFF',
+    fontFamily: F.medium,
     fontSize: 15,
     marginBottom: 10,
   },
-  btn: {
-    backgroundColor: '#FBBF24',
+  btnWrap: {
     borderRadius: 14,
-    paddingVertical: 15,
-    alignItems: 'center',
+    overflow: 'hidden',
     marginTop: 6,
+  },
+  btn: {
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
   },
   btnText: {
     color: '#090C14',
-    fontWeight: '900',
-    fontSize: 15,
+    fontFamily: F.extra,
+    fontSize: 14,
   },
   toggleBtn: {
+    flexDirection: 'row',
     borderRadius: 14,
-    paddingVertical: 13,
+    paddingVertical: 12,
     alignItems: 'center',
+    justifyContent: 'center',
     marginTop: 6,
-    marginBottom: 6,
+    marginBottom: 8,
     borderWidth: 1,
   },
   toggleOn: {
-    backgroundColor: 'rgba(34, 197, 94, 0.16)',
-    borderColor: 'rgba(34, 197, 94, 0.5)',
+    backgroundColor: 'rgba(34, 197, 94, 0.14)',
+    borderColor: 'rgba(34, 197, 94, 0.45)',
   },
   toggleOff: {
     backgroundColor: 'rgba(148, 163, 184, 0.12)',
-    borderColor: 'rgba(148, 163, 184, 0.35)',
+    borderColor: 'rgba(148, 163, 184, 0.3)',
   },
   toggleText: {
     color: '#86EFAC',
-    fontWeight: '800',
-    fontSize: 14,
+    fontFamily: F.bold,
+    fontSize: 13,
   },
   msg: {
-    color: '#FCD34D',
+    color: '#FFD426',
+    fontFamily: F.semi,
     fontSize: 13,
     marginBottom: 10,
-    fontWeight: '600',
   },
   hint: {
     color: '#94A3B8',
+    fontFamily: F.regular,
     fontSize: 13,
     lineHeight: 18,
-    marginBottom: 6,
+    marginBottom: 8,
   },
   statsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 8,
+    marginTop: 4,
   },
   statBox: {
     flex: 1,
-    backgroundColor: '#0B0F19',
+    backgroundColor: 'rgba(5, 7, 13, 0.9)',
     borderRadius: 16,
     paddingVertical: 16,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: 'rgba(255, 255, 255, 0.07)',
   },
   statNum: {
-    color: '#FBBF24',
+    color: '#FFD426',
+    fontFamily: F.extra,
     fontSize: 22,
-    fontWeight: '900',
   },
   statLabel: {
     color: '#94A3B8',
+    fontFamily: F.semi,
     fontSize: 11,
     marginTop: 4,
-    fontWeight: '600',
   },
   chart: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-around',
-    backgroundColor: '#0B0F19',
+    backgroundColor: 'rgba(5, 7, 13, 0.9)',
     borderRadius: 16,
     padding: 14,
     marginTop: 6,
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: 'rgba(255, 255, 255, 0.07)',
   },
   chartCol: {
     alignItems: 'center',
@@ -753,29 +878,30 @@ const p = StyleSheet.create({
   bar: {
     width: 22,
     borderRadius: 7,
-    backgroundColor: '#FBBF24',
   },
   chartName: {
     color: '#CBD5E1',
+    fontFamily: F.medium,
     fontSize: 11,
     marginTop: 6,
   },
   chartVal: {
     color: '#64748B',
+    fontFamily: F.bold,
     fontSize: 11,
   },
   dayBlock: {
     marginTop: 10,
-    backgroundColor: '#0B0F19',
+    backgroundColor: 'rgba(5, 7, 13, 0.9)',
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#1F2937',
+    borderColor: 'rgba(255, 255, 255, 0.07)',
   },
   dayTitle: {
-    color: '#FCD34D',
-    fontWeight: '800',
-    fontSize: 14,
+    color: '#FFD426',
+    fontFamily: F.bold,
+    fontSize: 13,
     marginBottom: 6,
   },
   scheduleItem: {
@@ -783,15 +909,16 @@ const p = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 6,
     borderTopWidth: 1,
-    borderTopColor: '#1F2937',
+    borderTopColor: 'rgba(255, 255, 255, 0.06)',
   },
   scheduleTime: {
     color: '#E2E8F0',
+    fontFamily: F.semi,
     fontSize: 12,
-    fontWeight: '700',
   },
   scheduleUrl: {
     color: '#94A3B8',
+    fontFamily: F.regular,
     fontSize: 11,
     maxWidth: 140,
   },
